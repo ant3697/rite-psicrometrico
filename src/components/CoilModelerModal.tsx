@@ -35,8 +35,6 @@ export const CoilModelerModal: React.FC<CoilModelerModalProps> = ({
   units,
   onApplyCoilProcess,
 }) => {
-  if (!isOpen) return null;
-
   // Selected or custom inlet point
   const [selectedPointId, setSelectedPointId] = useState<string>(() => {
     // Pick first point or default
@@ -144,6 +142,8 @@ export const CoilModelerModal: React.FC<CoilModelerModalProps> = ({
     onApplyCoilProcess(exitPoint, newProc);
     onClose();
   };
+
+  if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fadeIn">

@@ -22,6 +22,7 @@ import {
   CornerDownLeft,
   X,
   Gauge,
+  Zap,
 } from 'lucide-react';
 
 export interface CommandItem {
@@ -54,6 +55,7 @@ interface CommandPaletteProps {
   onOpenAiAssistant: () => void;
   onOpenAtmosphereModal: () => void;
   onOpenExportModal: () => void;
+  onOpenDaikinModal?: () => void;
   // Project data
   points: StatePoint[];
   onSelectPoint: (id: string) => void;
@@ -75,6 +77,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onOpenAiAssistant,
   onOpenAtmosphereModal,
   onOpenExportModal,
+  onOpenDaikinModal,
   points,
   onSelectPoint,
   units,
@@ -254,6 +257,20 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         action: () => {
           onClose();
           onOpenShrModal?.();
+        },
+      },
+      {
+        id: 'tool-psychro-actions',
+        title: 'Acciones y Procesos Psicrométricos (14 Módulos)',
+        category: 'Herramientas de Cálculo',
+        description: 'Calefacción, mezcla, capacidad térmica, bypass factor, SHR, condensados, refrigeración...',
+        icon: <Zap className="w-4 h-4 text-amber-400 fill-amber-400/40" />,
+        badge: 'Procesos (14)',
+        badgeColor: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+        keywords: ['procesos', 'acciones', 'calefaccion', 'refrigeracion', 'mezcla', 'bypass', 'shr', 'condensado', 'vapor', 'agua', 'saturacion', 'descarga'],
+        action: () => {
+          onClose();
+          onOpenDaikinModal?.();
         },
       },
       {

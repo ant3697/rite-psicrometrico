@@ -66,118 +66,6 @@ export type TeachingLessonType =
   | 'humidification'
   | 'cycle';
 
-interface LiveNumericFieldProps {
-  value: number;
-  unit: string;
-  decimals: number;
-  step?: number | string;
-  min?: number;
-  max?: number;
-  paramKey: 'tdb' | 'rh' | 'h' | 'w' | 'twb' | 'tdp' | 'v';
-  activeModifyingParam: string | null;
-  onActiveParam: (param: 'tdb' | 'rh' | 'h' | 'w' | 'twb' | 'tdp' | 'v' | null) => void;
-  onCommit: (val: number) => void;
-  borderColor?: string;
-  focusRingColor?: string;
-  textColor?: string;
-  widthClass?: string;
-}
-
-const LiveNumericField: React.FC<LiveNumericFieldProps> = ({
-  value,
-  unit,
-  decimals,
-  step = 0.1,
-  min,
-  max,
-  paramKey,
-  activeModifyingParam,
-  onActiveParam,
-  onCommit,
-  borderColor = 'border-white/20',
-  focusRingColor = 'focus:ring-amber-400 focus:border-amber-400',
-  textColor = 'text-white',
-  widthClass = 'w-11 sm:w-12',
-}) => {
-  const [isFocused, setIsFocused] = useState(false);
-  const [editStr, setEditStr] = useState(value.toFixed(decimals));
-
-  // Sync with value whenever it changes from outside (e.g. slider or selecting another point)
-  useEffect(() => {
-    if (!isFocused) {
-      setEditStr(value.toFixed(decimals));
-    }
-  }, [value, decimals, isFocused]);
-
-  const commitValue = (raw: string) => {
-    const clean = raw.trim().replace(',', '.');
-    const parsed = parseFloat(clean);
-    if (!isNaN(parsed) && isFinite(parsed)) {
-      let clamped = parsed;
-      if (min !== undefined) clamped = Math.max(min, clamped);
-      if (max !== undefined) clamped = Math.min(max, clamped);
-      onCommit(clamped);
-      setEditStr(clamped.toFixed(decimals));
-    } else {
-      setEditStr(value.toFixed(decimals));
-    }
-  };
-
-  const isThisModified = activeModifyingParam === paramKey;
-
-  return (
-    <div className="flex items-center gap-1 shrink-0">
-      <input
-        type="number"
-        step={step}
-        min={min}
-        max={max}
-        value={isFocused ? editStr : value.toFixed(decimals)}
-        onFocus={(e) => {
-          setIsFocused(true);
-          setEditStr(value.toFixed(decimals));
-          onActiveParam(paramKey);
-          e.target.select();
-        }}
-        onBlur={() => {
-          setIsFocused(false);
-          commitValue(editStr);
-          onActiveParam(null);
-        }}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            commitValue(editStr);
-            (e.target as HTMLInputElement).blur();
-          } else if (e.key === 'Escape') {
-            setIsFocused(false);
-            setEditStr(value.toFixed(decimals));
-            (e.target as HTMLInputElement).blur();
-          }
-        }}
-        onChange={(e) => {
-          const val = e.target.value;
-          setEditStr(val);
-          const clean = val.trim().replace(',', '.');
-          const parsed = parseFloat(clean);
-          if (!isNaN(parsed) && isFinite(parsed)) {
-            let clamped = parsed;
-            if (min !== undefined) clamped = Math.max(min, clamped);
-            if (max !== undefined) clamped = Math.min(max, clamped);
-            onCommit(clamped);
-          }
-        }}
-        className={`${widthClass} px-1.5 py-0.5 text-right font-mono font-bold text-xs bg-black/70 border ${
-          isThisModified ? 'border-amber-400 ring-1 ring-amber-400 bg-amber-950/40 text-amber-200' : borderColor
-        } ${focusRingColor} rounded ${textColor} shadow-inner focus:outline-none focus:ring-1 transition-all cursor-text [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none select-text`}
-        title={`Escribe un valor numérico para ${unit} (Enter o salir para confirmar)`}
-      />
-      <span className="text-[10px] font-mono text-slate-400 shrink-0 font-medium select-none">
-        {unit}
-      </span>
-    </div>
-  );
-};
-
 interface TeachingWorkspaceProps {
   pressure: number;
   units: UnitSystem;
@@ -732,22 +620,28 @@ export const TeachingWorkspace: React.FC<TeachingWorkspaceProps> = ({
   // Add Point at canvas double click or click
   const handleAddPointAtCoordinates = useCallback(
     (tdb: number, w: number) => {
-      const idx = points.length + 1;
-      const colors = ['#F59E0B', '#38BDF8', '#10B981', '#EC4899', '#8B5CF6'];
-      const newPt = solveStatePoint(
-        { mode: 'tdb_w', tdb, w },
-        pressure,
-        {
-          id: `teach-custom-${Date.now()}`,
-          name: `P${idx}`,
-          color: colors[(idx - 1) % colors.length],
-          volumeFlow: 2000,
+      setPoints((prev) => {
+        const idx = prev.length + 1;
+        const colors = ['#F59E0B', '#38BDF8', '#10B981', '#EC4899', '#8B5CF6'];
+        const uniqueId = `teach-custom-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+        const newPt = solveStatePoint(
+          { mode: 'tdb_w', tdb, w },
+          pressure,
+          {
+            id: uniqueId,
+            name: `P${idx}`,
+            color: colors[(idx - 1) % colors.length],
+            volumeFlow: 2000,
+          }
+        );
+        if (prev.some((p) => p.id === newPt.id)) {
+          return prev;
         }
-      );
-      setPoints((prev) => [...prev, newPt]);
-      setSelectedPointId(newPt.id);
+        setSelectedPointId(newPt.id);
+        return [...prev, newPt];
+      });
     },
-    [points.length, pressure]
+    [pressure]
   );
 
   // Dragging point coordinates directly on chart or adjusting with keyboard arrow keys
@@ -870,58 +764,6 @@ export const TeachingWorkspace: React.FC<TeachingWorkspaceProps> = ({
       })
     );
   }, [activeSelectedPoint]);
-
-  // Master handler for psychrometric parameter changes respecting any fixed parameter constraints
-  const handleParamChange = useCallback(
-    (paramKey: PsychroParamKey, newVal: number) => {
-      if (!activeSelectedPoint) return;
-      const updated = solveConstrainedStatePoint(activeSelectedPoint, paramKey, newVal, pressure);
-      setPoints((prev) =>
-        prev.map((p) => (p.id === activeSelectedPoint.id ? updated : p))
-      );
-      if (activeSelectedPoint.id === 'teach-pt-1') {
-        setGuidePointTdb(updated.tdb);
-        setGuidePointRh(updated.rh);
-      }
-    },
-    [activeSelectedPoint, pressure]
-  );
-
-  // Dedicated handlers for each of the 7 sliders and numeric fields
-  const handleSliderChangeTdb = useCallback(
-    (newTdb: number) => handleParamChange('tdb', newTdb),
-    [handleParamChange]
-  );
-
-  const handleSliderChangeRh = useCallback(
-    (newRh: number) => handleParamChange('rh', newRh),
-    [handleParamChange]
-  );
-
-  const handleSliderChangeEnthalpy = useCallback(
-    (newH: number) => handleParamChange('h', newH),
-    [handleParamChange]
-  );
-
-  const handleSliderChangeHumidity = useCallback(
-    (newW_g: number) => handleParamChange('w', newW_g / 1000),
-    [handleParamChange]
-  );
-
-  const handleSliderChangeTwb = useCallback(
-    (newTwb: number) => handleParamChange('twb', newTwb),
-    [handleParamChange]
-  );
-
-  const handleSliderChangeTdp = useCallback(
-    (newTdp: number) => handleParamChange('tdp', newTdp),
-    [handleParamChange]
-  );
-
-  const handleSliderChangeVolume = useCallback(
-    (newV: number) => handleParamChange('v', newV),
-    [handleParamChange]
-  );
 
   // Mixture info for SVG visual lever rule
   const teachingMixtureInfo = useMemo(() => {
@@ -1215,19 +1057,6 @@ export const TeachingWorkspace: React.FC<TeachingWorkspaceProps> = ({
             />
           )}
 
-          {/* Indicador de modo de trabajo sobre el diagrama (Posicionado en la parte inferior izquierda) */}
-          <div className="absolute bottom-9 left-4 z-20 pointer-events-none bg-black/85 backdrop-blur-md px-3 py-1.5 rounded-lg border border-white/10 text-xs flex items-center gap-2 max-w-lg shadow-xl">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-            <span className="text-slate-300 font-medium">
-              {activeLesson === 'empty' && 'Pizarra limpia: Haz doble clic en la carta para colocar puntos o arrástralos libremente.'}
-              {activeLesson === 'point' && 'Modo Punto: Observa todas las propiedades proyectadas (Tbs, HR, h, w, Tbh, Tpr, v) en tiempo real.'}
-              {activeLesson === 'mixing' && 'Modo Mezcla: Arrastra el deslizador de % de Aire Exterior para ver la Regla de la Palanca y propiedades.'}
-              {activeLesson === 'heating' && 'Modo Calentamiento: Trayectoria horizontal (w = cte). Observa el salto térmico y aumento de entalpía.'}
-              {activeLesson === 'cooling' && 'Modo Batería Fría: Enfriamiento y deshumectación hacia el ADP con factor de bypass.'}
-              {activeLesson === 'humidification' && `Modo Humidificación: ${humidType === 'adiabatic' ? 'Lavador adiabático a lo largo de h = cte' : 'Inyección de vapor isotérmica Tbs = cte'}.`}
-            </span>
-          </div>
-
           <PsychrometricChart
             points={points}
             processes={processes}
@@ -1238,6 +1067,15 @@ export const TeachingWorkspace: React.FC<TeachingWorkspaceProps> = ({
             onDeletePoint={handleDeletePoint}
             onToggleHidePoint={handleToggleHidePoint}
             onToggleLayer={handleToggleLayer}
+            onUpdatePoint={(updated) => {
+              setPoints((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+            }}
+            onToggleFixParam={(_pointId, param) => {
+              handleToggleFixParam(param);
+            }}
+            onClearFixedParams={() => {
+              handleClearFixedParams();
+            }}
             pressure={pressure}
             chartType={chartType}
             units={units}
@@ -1253,6 +1091,24 @@ export const TeachingWorkspace: React.FC<TeachingWorkspaceProps> = ({
             isMaximized={isDiagramMaximized}
             onTogglePdiFullscreen={handleTogglePdiFullscreen}
             onExitPdiFullscreen={handleExitPdiFullscreen}
+            onApplyDaikinAction={(res) => {
+              setPoints((prev) => {
+                const updated = [...prev];
+                const secPoint = res.secondaryFromPoint;
+                if (secPoint && !updated.some((p) => p.id === secPoint.id)) {
+                  updated.push(secPoint);
+                }
+                if (!updated.some((p) => p.id === res.toPoint.id)) {
+                  updated.push(res.toPoint);
+                }
+                return updated;
+              });
+              setProcesses((prev) => [
+                ...prev.filter((p) => p.id !== res.processConnection.id),
+                res.processConnection,
+              ]);
+              setSelectedPointId(res.toPoint.id);
+            }}
           />
 
           {/* Floating Expand Tab for Collapsible Interactive Panel (When collapsed) */}
@@ -1283,26 +1139,29 @@ export const TeachingWorkspace: React.FC<TeachingWorkspaceProps> = ({
               : 'w-96 max-w-[92vw] border-l border-white/10 opacity-100'
           } h-full bg-[#141416] flex flex-col shrink-0 overflow-y-auto transition-all duration-300 relative z-30`}
         >
-          {/* Section 1: Lesson Header & Interactive Sliders */}
-          <div className="p-4 border-b border-white/10 bg-black/30">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-xs font-bold font-mono uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
-                <Sliders className="w-3.5 h-3.5" />
-                <span>Panel Interactivo de Clase</span>
-              </span>
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] text-slate-400 font-mono">P = {pressure.toFixed(1)} kPa</span>
-                <button
-                  type="button"
-                  onClick={() => setIsInteractivePanelCollapsed(true)}
-                  className="px-2 py-1 rounded-md bg-white/10 hover:bg-amber-400 hover:text-black text-slate-300 transition-colors cursor-pointer flex items-center gap-1.5 text-xs font-semibold"
-                  title="Colapsar Panel Interactivo"
-                >
-                  <PanelRightClose className="w-3.5 h-3.5" />
-                  <span className="text-[11px]">Colapsar</span>
-                </button>
-              </div>
+          {/* Column Header: Title, Pressure & Collapse */}
+          <div className="px-3.5 py-2.5 border-b border-white/10 bg-black/40 flex items-center justify-between shrink-0">
+            <span className="text-xs font-bold font-mono text-emerald-400 flex items-center gap-1.5">
+              <Table className="w-3.5 h-3.5" />
+              <span>Valores de Clase</span>
+            </span>
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] text-slate-400 font-mono">P = {pressure.toFixed(1)} kPa</span>
+              <button
+                type="button"
+                onClick={() => setIsInteractivePanelCollapsed(true)}
+                className="px-2 py-0.5 rounded-md bg-white/10 hover:bg-amber-400 hover:text-black text-slate-300 transition-colors cursor-pointer flex items-center gap-1 text-[11px] font-semibold"
+                title="Colapsar panel lateral"
+              >
+                <PanelRightClose className="w-3.5 h-3.5" />
+                <span>Colapsar</span>
+              </button>
             </div>
+          </div>
+
+          {/* Didactic Controls for Specific HVAC Lessons (Empty, Mixing, Heating, Cooling, Humidification) */}
+          {activeLesson !== 'point' && (
+            <div className="p-4 border-b border-white/10 bg-black/30">
 
             {/* LESSON: EMPTY DIAGRAM */}
             {activeLesson === 'empty' && (
@@ -1328,546 +1187,6 @@ export const TeachingWorkspace: React.FC<TeachingWorkspaceProps> = ({
                     <span>Añadir Punto Ejemplo (24°C, 50%)</span>
                   </button>
                 </div>
-              </div>
-            )}
-
-            {/* LESSON: POINT READING */}
-            {activeLesson === 'point' && (
-              <div className="space-y-4">
-                <p className="text-xs text-slate-300">
-                  Ajusta cualquiera de los parámetros con su deslizador para ver cómo se proyectan las <span className="text-amber-400 font-semibold">7 propiedades psicrométricas</span> en tiempo real en la carta.
-                </p>
-
-                {/* Prominent Live Thermodynamic Values Card with interactive sliders directly under each parameter window */}
-                {activeSelectedPoint && (
-                  <div className="bg-black/60 border border-amber-400/40 rounded-xl p-3 space-y-3 shadow-lg">
-                    <div className="text-[11px] font-bold text-amber-300 font-mono flex items-center justify-between border-b border-white/10 pb-2">
-                      <span className="flex items-center gap-1.5">
-                        <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                        <span>Valores Psicrométricos en Vivo</span>
-                      </span>
-                      <span className="text-[10px] text-emerald-400 font-semibold bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/30">Sliders & Entrada Numérica</span>
-                    </div>
-
-                    {(() => {
-                      const isModifyingAny = activeModifyingParam !== null;
-                      const activeFixed = activeSelectedPoint.fixedParams || [];
-                      const isFixed = (param: PsychroParamKey) => activeFixed.includes(param);
-
-                      const getCardClasses = (param: PsychroParamKey, baseBorder: string, colSpan = '') => {
-                        const isThisModified = activeModifyingParam === param;
-                        const isThisFixed = isFixed(param);
-                        const isOtherShaded = isModifyingAny && !isThisModified;
-
-                        if (isThisModified) {
-                          return `${colSpan} p-2 rounded-lg border-2 border-amber-400 bg-amber-500/20 shadow-[0_0_18px_rgba(251,191,36,0.4)] ring-2 ring-amber-400/60 scale-[1.02] z-10 transition-all duration-200 flex flex-col justify-between`;
-                        }
-                        if (isThisFixed) {
-                          return `${colSpan} p-2 rounded-lg border-2 border-amber-400/90 bg-amber-400/10 shadow-[0_0_14px_rgba(251,191,36,0.25)] ring-1 ring-amber-400/50 transition-all duration-200 flex flex-col justify-between`;
-                        }
-                        if (isOtherShaded) {
-                          return `${colSpan} p-2 rounded-lg border border-white/5 bg-black/70 opacity-30 grayscale-[70%] brightness-75 shadow-none transition-all duration-200 flex flex-col justify-between`;
-                        }
-                        return `${colSpan} p-2 rounded-lg bg-white/5 border ${baseBorder} hover:border-white/20 transition-all duration-200 flex flex-col justify-between`;
-                      };
-
-                      const getLabelClasses = (param: PsychroParamKey, baseColor: string) => {
-                        const isThisModified = activeModifyingParam === param;
-                        const isOtherShaded = isModifyingAny && !isThisModified;
-
-                        if (isThisModified) {
-                          return 'text-amber-300 font-black text-[10.5px] drop-shadow-[0_0_6px_rgba(251,191,36,0.6)] flex items-center gap-1';
-                        }
-                        if (isOtherShaded) {
-                          return 'text-slate-600 font-normal text-[10px]';
-                        }
-                        return `${baseColor} text-[10px] font-bold block`;
-                      };
-
-                      return (
-                        <div className="space-y-2">
-                          {/* Banner when parameters are fixed / pinned */}
-                          {activeFixed.length > 0 ? (
-                            <div className="bg-amber-500/15 border border-amber-400/40 rounded-lg px-2.5 py-1.5 flex items-center justify-between text-[10.5px] text-amber-200 font-mono">
-                              <div className="flex items-center gap-1.5 min-w-0">
-                                <Pin className="w-3.5 h-3.5 text-amber-400 fill-amber-400 shrink-0" />
-                                <span className="truncate">
-                                  <strong>{activeFixed.length} {activeFixed.length === 1 ? 'Parámetro fijado' : 'Parámetros fijados'}:</strong>{' '}
-                                  {activeFixed.map((k) => PARAM_LABELS_ES[k]?.short).join(' y ')} (constante)
-                                </span>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={handleClearFixedParams}
-                                className="text-amber-300 hover:text-white underline font-semibold cursor-pointer text-[10px] ml-2 shrink-0"
-                              >
-                                Desfijar todos
-                              </button>
-                            </div>
-                          ) : (
-                            <p className="text-[10px] text-slate-400 font-mono">
-                              💡 Fija 1 o 2 valores (ej. <strong className="text-sky-300">w</strong> o <strong className="text-amber-300">Tbs</strong>) con 📌 para mantenerlos constantes.
-                            </p>
-                          )}
-
-                          <div className="grid grid-cols-2 gap-2 font-mono text-[11px]">
-                          {/* 1. Tbs (Seco) */}
-                          <div className={getCardClasses('tdb', 'border-amber-400/30')}>
-                            <div>
-                              <div className="flex justify-between items-center mb-1 gap-1">
-                                <div className="flex items-center gap-1 shrink-0">
-                                  <span className={getLabelClasses('tdb', 'text-amber-400')} title="Temperatura de Bulbo Seco (Tbs)">
-                                    1. Tbs
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleToggleFixParam('tdb')}
-                                    className={`p-1 rounded transition-all cursor-pointer flex items-center justify-center shrink-0 ${
-                                      isFixed('tdb')
-                                        ? 'bg-amber-400 text-slate-950 ring-1 ring-amber-300 shadow-sm'
-                                        : 'text-slate-400 hover:text-amber-300 hover:bg-white/10'
-                                    }`}
-                                    title={
-                                      isFixed('tdb')
-                                        ? 'Tbs fijado constante. Clic para desfijar.'
-                                        : 'Fijar Tbs constante al variar otros valores'
-                                    }
-                                  >
-                                    <Pin className={`w-2.5 h-2.5 ${isFixed('tdb') ? 'fill-current' : ''}`} />
-                                  </button>
-                                </div>
-                                <LiveNumericField
-                                  value={activeSelectedPoint.tdb}
-                                  unit="°C"
-                                  decimals={1}
-                                  step={0.1}
-                                  min={-10}
-                                  max={50}
-                                  paramKey="tdb"
-                                  activeModifyingParam={activeModifyingParam}
-                                  onActiveParam={setActiveModifyingParam}
-                                  onCommit={handleSliderChangeTdb}
-                                  borderColor="border-amber-400/40"
-                                  focusRingColor="focus:ring-amber-400 focus:border-amber-400"
-                                  textColor="text-amber-300"
-                                />
-                              </div>
-                            </div>
-                            <input
-                              type="range"
-                              min="-5"
-                              max="45"
-                              step="0.5"
-                              value={activeSelectedPoint.tdb}
-                              onPointerDown={() => setActiveModifyingParam('tdb')}
-                              onMouseDown={() => setActiveModifyingParam('tdb')}
-                              onTouchStart={() => setActiveModifyingParam('tdb')}
-                              onFocus={() => setActiveModifyingParam('tdb')}
-                              onBlur={() => setActiveModifyingParam(null)}
-                              onChange={(e) => {
-                                setActiveModifyingParam('tdb');
-                                handleSliderChangeTdb(parseFloat(e.target.value));
-                              }}
-                              className={`w-full accent-amber-400 cursor-pointer h-1.5 bg-slate-700/60 rounded-lg mt-1 ${
-                                isModifyingAny && activeModifyingParam !== 'tdb' ? 'opacity-20' : ''
-                              }`}
-                              title="Deslizar para ajustar Temperatura de Bulbo Seco (°C)"
-                            />
-                          </div>
-
-                          {/* 2. HR (Relativa) */}
-                          <div className={getCardClasses('rh', 'border-rose-400/30')}>
-                            <div>
-                              <div className="flex justify-between items-center mb-1 gap-1">
-                                <div className="flex items-center gap-1 shrink-0">
-                                  <span className={getLabelClasses('rh', 'text-rose-400')} title="Humedad Relativa (HR)">
-                                    2. HR
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleToggleFixParam('rh')}
-                                    className={`p-1 rounded transition-all cursor-pointer flex items-center justify-center shrink-0 ${
-                                      isFixed('rh')
-                                        ? 'bg-rose-400 text-slate-950 ring-1 ring-rose-300 shadow-sm'
-                                        : 'text-slate-400 hover:text-rose-300 hover:bg-white/10'
-                                    }`}
-                                    title={
-                                      isFixed('rh')
-                                        ? 'HR fijada constante. Clic para desfijar.'
-                                        : 'Fijar HR constante al variar otros valores'
-                                    }
-                                  >
-                                    <Pin className={`w-2.5 h-2.5 ${isFixed('rh') ? 'fill-current' : ''}`} />
-                                  </button>
-                                </div>
-                                <LiveNumericField
-                                  value={activeSelectedPoint.rh}
-                                  unit="%"
-                                  decimals={1}
-                                  step={0.5}
-                                  min={1}
-                                  max={100}
-                                  paramKey="rh"
-                                  activeModifyingParam={activeModifyingParam}
-                                  onActiveParam={setActiveModifyingParam}
-                                  onCommit={handleSliderChangeRh}
-                                  borderColor="border-rose-400/40"
-                                  focusRingColor="focus:ring-rose-400 focus:border-rose-400"
-                                  textColor="text-rose-300"
-                                />
-                              </div>
-                            </div>
-                            <input
-                              type="range"
-                              min="5"
-                              max="100"
-                              step="1"
-                              value={activeSelectedPoint.rh}
-                              onPointerDown={() => setActiveModifyingParam('rh')}
-                              onMouseDown={() => setActiveModifyingParam('rh')}
-                              onTouchStart={() => setActiveModifyingParam('rh')}
-                              onFocus={() => setActiveModifyingParam('rh')}
-                              onBlur={() => setActiveModifyingParam(null)}
-                              onChange={(e) => {
-                                setActiveModifyingParam('rh');
-                                handleSliderChangeRh(parseFloat(e.target.value));
-                              }}
-                              className={`w-full accent-rose-400 cursor-pointer h-1.5 bg-slate-700/60 rounded-lg mt-1 ${
-                                isModifyingAny && activeModifyingParam !== 'rh' ? 'opacity-20' : ''
-                              }`}
-                              title="Deslizar para ajustar Humedad Relativa (%)"
-                            />
-                          </div>
-
-                          {/* 3. h (Entalpía) */}
-                          <div className={getCardClasses('h', 'border-emerald-400/30')}>
-                            <div>
-                              <div className="flex justify-between items-center mb-1 gap-1">
-                                <div className="flex items-center gap-1 shrink-0">
-                                  <span className={getLabelClasses('h', 'text-emerald-400')} title="Entalpía específica (h)">
-                                    3. h
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleToggleFixParam('h')}
-                                    className={`p-1 rounded transition-all cursor-pointer flex items-center justify-center shrink-0 ${
-                                      isFixed('h')
-                                        ? 'bg-emerald-400 text-slate-950 ring-1 ring-emerald-300 shadow-sm'
-                                        : 'text-slate-400 hover:text-emerald-300 hover:bg-white/10'
-                                    }`}
-                                    title={
-                                      isFixed('h')
-                                        ? 'Entalpía h fijada constante. Clic para desfijar.'
-                                        : 'Fijar Entalpía h constante (proceso adiabático)'
-                                    }
-                                  >
-                                    <Pin className={`w-2.5 h-2.5 ${isFixed('h') ? 'fill-current' : ''}`} />
-                                  </button>
-                                </div>
-                                <LiveNumericField
-                                  value={activeSelectedPoint.h}
-                                  unit="kJ/kg"
-                                  decimals={1}
-                                  step={0.5}
-                                  min={5}
-                                  max={130}
-                                  paramKey="h"
-                                  activeModifyingParam={activeModifyingParam}
-                                  onActiveParam={setActiveModifyingParam}
-                                  onCommit={handleSliderChangeEnthalpy}
-                                  borderColor="border-emerald-400/40"
-                                  focusRingColor="focus:ring-emerald-400 focus:border-emerald-400"
-                                  textColor="text-emerald-300"
-                                />
-                              </div>
-                            </div>
-                            <input
-                              type="range"
-                              min="10"
-                              max="120"
-                              step="0.5"
-                              value={activeSelectedPoint.h}
-                              onPointerDown={() => setActiveModifyingParam('h')}
-                              onMouseDown={() => setActiveModifyingParam('h')}
-                              onTouchStart={() => setActiveModifyingParam('h')}
-                              onFocus={() => setActiveModifyingParam('h')}
-                              onBlur={() => setActiveModifyingParam(null)}
-                              onChange={(e) => {
-                                setActiveModifyingParam('h');
-                                handleSliderChangeEnthalpy(parseFloat(e.target.value));
-                              }}
-                              className={`w-full accent-emerald-400 cursor-pointer h-1.5 bg-slate-700/60 rounded-lg mt-1 ${
-                                isModifyingAny && activeModifyingParam !== 'h' ? 'opacity-20' : ''
-                              }`}
-                              title="Deslizar para ajustar Entalpía específica h (kJ/kg)"
-                            />
-                          </div>
-
-                          {/* 4. w (Humedad específica) */}
-                          <div className={getCardClasses('w', 'border-sky-400/30')}>
-                            <div>
-                              <div className="flex justify-between items-center mb-1 gap-1">
-                                <div className="flex items-center gap-1 shrink-0">
-                                  <span className={getLabelClasses('w', 'text-sky-400')} title="Humedad específica (w)">
-                                    4. w
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleToggleFixParam('w')}
-                                    className={`p-1 rounded transition-all cursor-pointer flex items-center justify-center shrink-0 ${
-                                      isFixed('w')
-                                        ? 'bg-sky-400 text-slate-950 ring-1 ring-sky-300 shadow-sm'
-                                        : 'text-slate-400 hover:text-sky-300 hover:bg-white/10'
-                                    }`}
-                                    title={
-                                      isFixed('w')
-                                        ? 'Humedad w fijada constante. Clic para desfijar.'
-                                        : 'Fijar Humedad w constante (calentamiento/enfriamiento sensible)'
-                                    }
-                                  >
-                                    <Pin className={`w-2.5 h-2.5 ${isFixed('w') ? 'fill-current' : ''}`} />
-                                  </button>
-                                </div>
-                                <LiveNumericField
-                                  value={activeSelectedPoint.w * 1000}
-                                  unit="g/kg"
-                                  decimals={2}
-                                  step={0.1}
-                                  min={0.2}
-                                  max={30}
-                                  paramKey="w"
-                                  activeModifyingParam={activeModifyingParam}
-                                  onActiveParam={setActiveModifyingParam}
-                                  onCommit={handleSliderChangeHumidity}
-                                  borderColor="border-sky-400/40"
-                                  focusRingColor="focus:ring-sky-400 focus:border-sky-400"
-                                  textColor="text-sky-300"
-                                />
-                              </div>
-                            </div>
-                            <input
-                              type="range"
-                              min="0.5"
-                              max="26"
-                              step="0.1"
-                              value={Number((activeSelectedPoint.w * 1000).toFixed(2))}
-                              onPointerDown={() => setActiveModifyingParam('w')}
-                              onMouseDown={() => setActiveModifyingParam('w')}
-                              onTouchStart={() => setActiveModifyingParam('w')}
-                              onFocus={() => setActiveModifyingParam('w')}
-                              onBlur={() => setActiveModifyingParam(null)}
-                              onChange={(e) => {
-                                setActiveModifyingParam('w');
-                                handleSliderChangeHumidity(parseFloat(e.target.value));
-                              }}
-                              className={`w-full accent-sky-400 cursor-pointer h-1.5 bg-slate-700/60 rounded-lg mt-1 ${
-                                isModifyingAny && activeModifyingParam !== 'w' ? 'opacity-20' : ''
-                              }`}
-                              title="Deslizar para ajustar Humedad específica w (g/kg)"
-                            />
-                          </div>
-
-                          {/* 5. Tbh (Húmedo) */}
-                          <div className={getCardClasses('twb', 'border-purple-400/30')}>
-                            <div>
-                              <div className="flex justify-between items-center mb-1 gap-1">
-                                <div className="flex items-center gap-1 shrink-0">
-                                  <span className={getLabelClasses('twb', 'text-purple-400')} title="Temperatura de Bulbo Húmedo (Tbh)">
-                                    5. Tbh
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleToggleFixParam('twb')}
-                                    className={`p-1 rounded transition-all cursor-pointer flex items-center justify-center shrink-0 ${
-                                      isFixed('twb')
-                                        ? 'bg-purple-400 text-slate-950 ring-1 ring-purple-300 shadow-sm'
-                                        : 'text-slate-400 hover:text-purple-300 hover:bg-white/10'
-                                    }`}
-                                    title={
-                                      isFixed('twb')
-                                        ? 'Tbh fijada constante. Clic para desfijar.'
-                                        : 'Fijar Tbh constante al variar otros valores'
-                                    }
-                                  >
-                                    <Pin className={`w-2.5 h-2.5 ${isFixed('twb') ? 'fill-current' : ''}`} />
-                                  </button>
-                                </div>
-                                <LiveNumericField
-                                  value={Math.min(activeSelectedPoint.tdb, activeSelectedPoint.twb)}
-                                  unit="°C"
-                                  decimals={1}
-                                  step={0.1}
-                                  min={-5}
-                                  max={Math.max(-5, Math.min(38, activeSelectedPoint.tdb))}
-                                  paramKey="twb"
-                                  activeModifyingParam={activeModifyingParam}
-                                  onActiveParam={setActiveModifyingParam}
-                                  onCommit={handleSliderChangeTwb}
-                                  borderColor="border-purple-400/40"
-                                  focusRingColor="focus:ring-purple-400 focus:border-purple-400"
-                                  textColor="text-purple-300"
-                                />
-                              </div>
-                            </div>
-                            <input
-                              type="range"
-                              min="-5"
-                              max={Math.max(-5, Math.min(38, activeSelectedPoint.tdb))}
-                              step="0.5"
-                              value={Math.min(activeSelectedPoint.tdb, activeSelectedPoint.twb)}
-                              onPointerDown={() => setActiveModifyingParam('twb')}
-                              onMouseDown={() => setActiveModifyingParam('twb')}
-                              onTouchStart={() => setActiveModifyingParam('twb')}
-                              onFocus={() => setActiveModifyingParam('twb')}
-                              onBlur={() => setActiveModifyingParam(null)}
-                              onChange={(e) => {
-                                setActiveModifyingParam('twb');
-                                handleSliderChangeTwb(parseFloat(e.target.value));
-                              }}
-                              className={`w-full accent-purple-400 cursor-pointer h-1.5 bg-slate-700/60 rounded-lg mt-1 ${
-                                isModifyingAny && activeModifyingParam !== 'twb' ? 'opacity-20' : ''
-                              }`}
-                              title="Deslizar para ajustar Temperatura de Bulbo Húmedo (°C)"
-                            />
-                          </div>
-
-                          {/* 6. Tpr (Rocío) */}
-                          <div className={getCardClasses('tdp', 'border-teal-400/30')}>
-                            <div>
-                              <div className="flex justify-between items-center mb-1 gap-1">
-                                <div className="flex items-center gap-1 shrink-0">
-                                  <span className={getLabelClasses('tdp', 'text-teal-400')} title="Temperatura de Rocío (Tpr)">
-                                    6. Tpr
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleToggleFixParam('tdp')}
-                                    className={`p-1 rounded transition-all cursor-pointer flex items-center justify-center shrink-0 ${
-                                      isFixed('tdp')
-                                        ? 'bg-teal-400 text-slate-950 ring-1 ring-teal-300 shadow-sm'
-                                        : 'text-slate-400 hover:text-teal-300 hover:bg-white/10'
-                                    }`}
-                                    title={
-                                      isFixed('tdp')
-                                        ? 'Tpr fijada constante. Clic para desfijar.'
-                                        : 'Fijar Tpr constante (presión de vapor fija)'
-                                    }
-                                  >
-                                    <Pin className={`w-2.5 h-2.5 ${isFixed('tdp') ? 'fill-current' : ''}`} />
-                                  </button>
-                                </div>
-                                <LiveNumericField
-                                  value={Math.min(activeSelectedPoint.tdb, activeSelectedPoint.tdp)}
-                                  unit="°C"
-                                  decimals={1}
-                                  step={0.1}
-                                  min={-15}
-                                  max={Math.max(-15, Math.min(35, activeSelectedPoint.tdb))}
-                                  paramKey="tdp"
-                                  activeModifyingParam={activeModifyingParam}
-                                  onActiveParam={setActiveModifyingParam}
-                                  onCommit={handleSliderChangeTdp}
-                                  borderColor="border-teal-400/40"
-                                  focusRingColor="focus:ring-teal-400 focus:border-teal-400"
-                                  textColor="text-teal-300"
-                                />
-                              </div>
-                            </div>
-                            <input
-                              type="range"
-                              min="-15"
-                              max={Math.max(-15, Math.min(35, activeSelectedPoint.tdb))}
-                              step="0.5"
-                              value={Math.min(activeSelectedPoint.tdb, activeSelectedPoint.tdp)}
-                              onPointerDown={() => setActiveModifyingParam('tdp')}
-                              onMouseDown={() => setActiveModifyingParam('tdp')}
-                              onTouchStart={() => setActiveModifyingParam('tdp')}
-                              onFocus={() => setActiveModifyingParam('tdp')}
-                              onBlur={() => setActiveModifyingParam(null)}
-                              onChange={(e) => {
-                                setActiveModifyingParam('tdp');
-                                handleSliderChangeTdp(parseFloat(e.target.value));
-                              }}
-                              className={`w-full accent-teal-400 cursor-pointer h-1.5 bg-slate-700/60 rounded-lg mt-1 ${
-                                isModifyingAny && activeModifyingParam !== 'tdp' ? 'opacity-20' : ''
-                              }`}
-                              title="Deslizar para ajustar Temperatura de Rocío (°C)"
-                            />
-                          </div>
-
-                          {/* 7. v (Volumen específico) */}
-                          <div className={getCardClasses('v', 'border-cyan-400/30', 'col-span-2')}>
-                            <div>
-                              <div className="flex justify-between items-center mb-1 gap-1">
-                                <div className="flex items-center gap-1.5 shrink-0">
-                                  <span className={getLabelClasses('v', 'text-cyan-400')} title="Volumen específico (v)">
-                                    7. v
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleToggleFixParam('v')}
-                                    className={`p-1 rounded transition-all cursor-pointer flex items-center justify-center shrink-0 ${
-                                      isFixed('v')
-                                        ? 'bg-cyan-400 text-slate-950 ring-1 ring-cyan-300 shadow-sm'
-                                        : 'text-slate-400 hover:text-cyan-300 hover:bg-white/10'
-                                    }`}
-                                    title={
-                                      isFixed('v')
-                                        ? 'Volumen v fijado constante. Clic para desfijar.'
-                                        : 'Fijar Volumen v constante'
-                                    }
-                                  >
-                                    <Pin className={`w-2.5 h-2.5 ${isFixed('v') ? 'fill-current' : ''}`} />
-                                  </button>
-                                  <span className={`text-[9.5px] font-mono hidden sm:inline ${isModifyingAny && activeModifyingParam !== 'v' ? 'text-slate-600' : 'text-slate-400'}`}>
-                                    (ρ={activeSelectedPoint.rho.toFixed(2)} · Pv={activeSelectedPoint.pv.toFixed(2)} kPa)
-                                  </span>
-                                </div>
-                                <LiveNumericField
-                                  value={activeSelectedPoint.v}
-                                  unit="m³/kg"
-                                  decimals={3}
-                                  step={0.001}
-                                  min={0.78}
-                                  max={0.96}
-                                  paramKey="v"
-                                  activeModifyingParam={activeModifyingParam}
-                                  onActiveParam={setActiveModifyingParam}
-                                  onCommit={handleSliderChangeVolume}
-                                  borderColor="border-cyan-400/40"
-                                  focusRingColor="focus:ring-cyan-400 focus:border-cyan-400"
-                                  textColor="text-cyan-200"
-                                  widthClass="w-13 sm:w-16"
-                                />
-                              </div>
-                            </div>
-                            <input
-                              type="range"
-                              min="0.78"
-                              max="0.96"
-                              step="0.002"
-                              value={activeSelectedPoint.v}
-                              onPointerDown={() => setActiveModifyingParam('v')}
-                              onMouseDown={() => setActiveModifyingParam('v')}
-                              onTouchStart={() => setActiveModifyingParam('v')}
-                              onFocus={() => setActiveModifyingParam('v')}
-                              onBlur={() => setActiveModifyingParam(null)}
-                              onChange={(e) => {
-                                setActiveModifyingParam('v');
-                                handleSliderChangeVolume(parseFloat(e.target.value));
-                              }}
-                              className={`w-full accent-cyan-400 cursor-pointer h-1.5 bg-slate-700/60 rounded-lg mt-1 ${
-                                isModifyingAny && activeModifyingParam !== 'v' ? 'opacity-20' : ''
-                              }`}
-                              title="Deslizar para ajustar Volumen específico v (m³/kg)"
-                            />
-                          </div>
-                        </div>
-                        </div>
-                      );
-                    })()}
-                  </div>
-                )}
               </div>
             )}
 
@@ -1907,6 +1226,73 @@ export const TeachingWorkspace: React.FC<TeachingWorkspaceProps> = ({
                       <span>0% (100% Retorno)</span>
                       <span>50% (Mitad y mitad)</span>
                       <span>100% (100% Exterior)</span>
+                    </div>
+
+                    {/* Quick Academic Exam Case Presets */}
+                    <div className="pt-2 border-t border-white/10 space-y-1">
+                      <span className="text-[10.5px] text-slate-300 font-semibold block">Problemas Oficiales & Oposiciones:</span>
+                      <div className="grid grid-cols-2 gap-1.5 text-[10px] font-mono">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMixA_Tdb(35);
+                            setMixA_Rh(30);
+                            setMixB_Tdb(20);
+                            setMixB_Rh(50);
+                            setOutdoorAirRatio(1 / 3);
+                          }}
+                          className="px-2 py-1.5 rounded-lg bg-amber-400/20 text-amber-300 border border-amber-400/40 hover:bg-amber-400/30 text-left cursor-pointer transition-colors"
+                          title="Málaga: Retorno 2 kg/s (20°C, 50%) + Exterior 1 kg/s (35°C, 30%)"
+                        >
+                          <span className="font-bold block">1. Málaga (m=2+1 kg/s)</span>
+                          <span className="text-[9px] text-amber-200/70">α = 33.3% (TM=25.0°C)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMixA_Tdb(32);
+                            setMixA_Rh(40);
+                            setMixB_Tdb(18);
+                            setMixB_Rh(60);
+                            setOutdoorAirRatio(0.3874);
+                          }}
+                          className="px-2 py-1.5 rounded-lg bg-cyan-400/20 text-cyan-300 border border-cyan-400/40 hover:bg-cyan-400/30 text-left cursor-pointer transition-colors"
+                          title="Sevilla: Retorno 1200 m³/h (18°C, 60%) + Exterior 800 m³/h (32°C, 40%)"
+                        >
+                          <span className="font-bold block">2. Sevilla (1200+800 m³/h)</span>
+                          <span className="text-[9px] text-cyan-200/70">α = 38.7% (TM=23.4°C)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMixA_Tdb(42);
+                            setMixA_Rh(27.6);
+                            setMixB_Tdb(23);
+                            setMixB_Rh(45);
+                            setOutdoorAirRatio(0.5418);
+                          }}
+                          className="px-2 py-1.5 rounded-lg bg-emerald-400/20 text-emerald-300 border border-emerald-400/40 hover:bg-emerald-400/30 text-left cursor-pointer transition-colors"
+                          title="Oposiciones Andalucía: 750 m³/h (23°C, 45%) + 950 m³/h (42°C, tbh 26°C)"
+                        >
+                          <span className="font-bold block">3. Oposiciones Junta</span>
+                          <span className="text-[9px] text-emerald-200/70">α = 54.2% (TM=33.3°C)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMixA_Tdb(38);
+                            setMixA_Rh(37.8);
+                            setMixB_Tdb(22);
+                            setMixB_Rh(48.4);
+                            setOutdoorAirRatio(0.375);
+                          }}
+                          className="px-2 py-1.5 rounded-lg bg-rose-400/20 text-rose-300 border border-rose-400/40 hover:bg-rose-400/30 text-left cursor-pointer transition-colors"
+                          title="Cádiz: Retorno 2000 kg/h (22°C, 8g/kg) + Exterior máx 1200 kg/h (38°C, 16g/kg) limitado a 28°C"
+                        >
+                          <span className="font-bold block">4. Cádiz (Límite 28°C)</span>
+                          <span className="text-[9px] text-rose-200/70">α = 37.5% (mE=1200 kg/h)</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
 
@@ -2259,6 +1645,7 @@ export const TeachingWorkspace: React.FC<TeachingWorkspaceProps> = ({
               );
             })()}
           </div>
+        )}
 
           {/* Section 2: Didactic Output & Mathematical Formulation */}
           <div className="p-4 border-b border-white/10 space-y-4">
@@ -2270,7 +1657,6 @@ export const TeachingWorkspace: React.FC<TeachingWorkspaceProps> = ({
                     <Table className="w-3.5 h-3.5" />
                     <span>Todos los Valores Termodinámicos ({points.length} {points.length === 1 ? 'Punto' : 'Puntos'})</span>
                   </span>
-                  <span className="text-[10px] text-slate-400">P = {pressure.toFixed(1)} kPa</span>
                 </div>
 
                 <div className="overflow-x-auto rounded-xl border border-white/10 bg-black/60 shadow-inner">

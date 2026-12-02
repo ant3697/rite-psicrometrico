@@ -28,6 +28,7 @@ import {
   Lock,
   Unlock,
   Pin,
+  Zap,
 } from 'lucide-react';
 import { PsychroParamKey } from '../types/psychrometrics';
 
@@ -74,6 +75,7 @@ interface ChartContextMenuProps {
   onTogglePanZoomLock?: () => void;
   onToggleFixParam?: (pointId: string, param: PsychroParamKey) => void;
   onClearFixedParams?: (pointId: string) => void;
+  onOpenDaikinActions?: (pointId: string) => void;
 }
 
 export const ChartContextMenu: React.FC<ChartContextMenuProps> = ({
@@ -106,6 +108,7 @@ export const ChartContextMenu: React.FC<ChartContextMenuProps> = ({
   onTogglePanZoomLock,
   onToggleFixParam,
   onClearFixedParams,
+  onOpenDaikinActions,
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -255,6 +258,20 @@ export const ChartContextMenu: React.FC<ChartContextMenuProps> = ({
             <Sliders className="w-3.5 h-3.5 text-amber-400" />
             <span>Seleccionar y Editar Coordenadas</span>
           </button>
+
+          {/* Acciones Psicrométricas Modulares */}
+          {onOpenDaikinActions && (
+            <button
+              onClick={() => {
+                onOpenDaikinActions(pt.id);
+                onClose();
+              }}
+              className="w-full text-left px-2.5 py-1.5 rounded-md text-[11px] text-amber-300 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 hover:text-amber-200 flex items-center gap-2 transition-colors cursor-pointer font-bold my-1"
+            >
+              <Zap className="w-3.5 h-3.5 text-amber-400 fill-amber-400" />
+              <span>⚡ Procesos Psicrométricos (14 Acciones)</span>
+            </button>
+          )}
 
           {/* Fijar Parámetros Psicrométricos Constantes */}
           {onToggleFixParam && (
@@ -637,6 +654,19 @@ export const ChartContextMenu: React.FC<ChartContextMenuProps> = ({
           >
             <Plus className="w-3.5 h-3.5 text-amber-400" />
             <span>Añadir Punto de Estado Aquí</span>
+          </button>
+        )}
+
+        {onOpenDaikinActions && (
+          <button
+            onClick={() => {
+              onOpenDaikinActions(selectedPointId || (points[0]?.id || ''));
+              onClose();
+            }}
+            className="w-full text-left px-2.5 py-1.5 rounded-md text-[11px] text-amber-300 font-bold hover:bg-amber-950/50 hover:text-amber-200 flex items-center gap-2 transition-colors cursor-pointer border border-amber-500/40 bg-amber-500/15"
+          >
+            <Zap className="w-3.5 h-3.5 text-amber-400 fill-amber-400" />
+            <span>⚡ Procesos Psicrométricos (14 Acciones)</span>
           </button>
         )}
 

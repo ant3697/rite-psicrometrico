@@ -36,8 +36,6 @@ export const ShrCoilSizingModal: React.FC<ShrCoilSizingModalProps> = ({
   units,
   onApplyShrCycle,
 }) => {
-  if (!isOpen) return null;
-
   // Thermal Loads in kW
   const [sensibleLoadKw, setSensibleLoadKw] = useState<number>(30.0);
   const [latentLoadKw, setLatentLoadKw] = useState<number>(8.0);
@@ -212,6 +210,8 @@ export const ShrCoilSizingModal: React.FC<ShrCoilSizingModalProps> = ({
     onApplyShrCycle([ptOda, ptIda, ptMix, ptSup], [procMixRa, procMixOa, procCoil, procZone]);
     onClose();
   };
+
+  if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fadeIn">

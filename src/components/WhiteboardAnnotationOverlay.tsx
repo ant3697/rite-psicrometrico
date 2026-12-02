@@ -58,6 +58,7 @@ export const WhiteboardAnnotationOverlay: React.FC<WhiteboardAnnotationOverlayPr
   onToggleFullscreen,
 }) => {
   const [activeTool, setActiveTool] = useState<WhiteboardTool>('pointer');
+  const [isLaserEnabled, setIsLaserEnabled] = useState<boolean>(false); // Inactivo por defecto
   const [selectedColor, setSelectedColor] = useState<string>('#F59E0B'); // Bright Amber
   const [strokeWidth, setStrokeWidth] = useState<number>(5);
   const [strokes, setStrokes] = useState<WhiteboardStroke[]>([]);
@@ -70,6 +71,50 @@ export const WhiteboardAnnotationOverlay: React.FC<WhiteboardAnnotationOverlayPr
 
   const svgOverlayRef = useRef<SVGSVGElement | null>(null);
   const laserTimerRef = useRef<number | null>(null);
+
+  // Track laser position over container when laser is enabled with the pointer
+  useEffect(() => {
+    if (activeTool !== 'pointer' || !isLaserEnabled) {
+      setLaserPoint(null);
+      return;
+    }
+
+    const container = containerRef?.current;
+    if (!container) return;
+
+    const handlePointerMoveGlobal = (e: MouseEvent | TouchEvent) => {
+      const clientX = 'touches' in e ? e.touches[0]?.clientX : (e as MouseEvent).clientX;
+      const clientY = 'touches' in e ? e.touches[0]?.clientY : (e as MouseEvent).clientY;
+      if (clientX === undefined || clientY === undefined) return;
+
+      const rect = container.getBoundingClientRect();
+      if (
+        clientX >= rect.left &&
+        clientX <= rect.right &&
+        clientY >= rect.top &&
+        clientY <= rect.bottom
+      ) {
+        setLaserPoint({
+          x: clientX - rect.left,
+          y: clientY - rect.top,
+        });
+      } else {
+        setLaserPoint(null);
+      }
+    };
+
+    const handleLeave = () => setLaserPoint(null);
+
+    window.addEventListener('mousemove', handlePointerMoveGlobal, { passive: true });
+    window.addEventListener('touchmove', handlePointerMoveGlobal, { passive: true });
+    container.addEventListener('mouseleave', handleLeave);
+
+    return () => {
+      window.removeEventListener('mousemove', handlePointerMoveGlobal);
+      window.removeEventListener('touchmove', handlePointerMoveGlobal);
+      container.removeEventListener('mouseleave', handleLeave);
+    };
+  }, [activeTool, isLaserEnabled, containerRef]);
 
   // Monitor fullscreen state
   useEffect(() => {
@@ -442,13 +487,13 @@ export const WhiteboardAnnotationOverlay: React.FC<WhiteboardAnnotationOverlayPr
           )
         )}
 
-        {/* Virtual Laser Pointer with bright pulsing halo */}
-        {laserPoint && (
-          <g transform={`translate(${laserPoint.x}, ${laserPoint.y})`}>
+        {/* Virtual Laser Pointer with bright pulsing halo (associated with pointer) */}
+        {laserPoint && activeTool === 'pointer' && isLaserEnabled && (
+          <g transform={`translate(${laserPoint.x}, ${laserPoint.y})`} className="pointer-events-none">
             {/* Outer halo */}
-            <circle r="22" fill="#EF4444" fillOpacity="0.25" filter="url(#laserGlow)" />
+            <circle r="24" fill="#EF4444" fillOpacity="0.25" filter="url(#laserGlow)" className="animate-pulse" />
             {/* Middle beam */}
-            <circle r="10" fill="#EF4444" fillOpacity="0.75" />
+            <circle r="10" fill="#EF4444" fillOpacity="0.8" />
             {/* Intense core */}
             <circle r="4" fill="#FFFFFF" />
           </g>
@@ -475,20 +520,59 @@ export const WhiteboardAnnotationOverlay: React.FC<WhiteboardAnnotationOverlayPr
           <>
             <div className="w-px h-6 bg-white/10" />
 
-            {/* 1. Pointer / Interactivity Mode */}
-            <button
-              type="button"
-              onClick={() => setActiveTool('pointer')}
-              className={`p-2.5 rounded-xl flex items-center gap-1.5 transition-all cursor-pointer font-bold text-xs ${
-                activeTool === 'pointer'
-                  ? 'bg-amber-400 text-black shadow-[0_0_12px_rgba(251,191,36,0.4)]'
-                  : 'text-slate-300 hover:text-white hover:bg-white/10'
-              }`}
-              title="Modo Puntero: Tocar y mover puntos o interactuar libremente con el diagrama"
-            >
-              <MousePointer className="w-4 h-4" />
-              <span className="hidden sm:inline">Puntero</span>
-            </button>
+            {/* 1. Modo Puntero con Láser Asociado (Por defecto inactivo) */}
+            <div className="flex items-center bg-black/40 p-0.5 rounded-xl border border-white/10">
+              <button
+                type="button"
+                onClick={() => setActiveTool('pointer')}
+                className={`p-2 sm:px-2.5 sm:py-1.5 rounded-lg flex items-center gap-1.5 transition-all cursor-pointer font-bold text-xs ${
+                  activeTool === 'pointer' && !isLaserEnabled
+                    ? 'bg-amber-400 text-black shadow-[0_0_12px_rgba(251,191,36,0.4)]'
+                    : activeTool === 'pointer'
+                    ? 'text-white bg-white/10'
+                    : 'text-slate-300 hover:text-white hover:bg-white/10'
+                }`}
+                title="Modo Puntero: Tocar y mover puntos o interactuar libremente con el diagrama"
+              >
+                <MousePointer className="w-4 h-4" />
+                <span className="hidden sm:inline">Puntero</span>
+              </button>
+
+              {/* Botón de Láser asociado al puntero */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeTool !== 'pointer') {
+                    setActiveTool('pointer');
+                    setIsLaserEnabled(true);
+                  } else {
+                    setIsLaserEnabled((prev) => !prev);
+                  }
+                }}
+                className={`px-2 py-1.5 rounded-lg flex items-center gap-1.5 transition-all cursor-pointer text-xs font-bold ${
+                  activeTool === 'pointer' && isLaserEnabled
+                    ? 'bg-red-500 text-white shadow-[0_0_14px_rgba(239,68,68,0.6)] ring-1 ring-red-400'
+                    : 'text-slate-400 hover:text-red-400 hover:bg-white/5'
+                }`}
+                title={
+                  activeTool === 'pointer' && isLaserEnabled
+                    ? 'Puntero Láser Activo (clic para desactivar)'
+                    : 'Puntero Láser Inactivo por defecto (clic para activar haz virtual)'
+                }
+              >
+                <Zap className="w-3.5 h-3.5" />
+                <span className="text-[11px] font-mono">
+                  {activeTool === 'pointer' && isLaserEnabled ? 'Láser ON' : 'Láser OFF'}
+                </span>
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    activeTool === 'pointer' && isLaserEnabled
+                      ? 'bg-white shadow-[0_0_6px_#fff] animate-ping'
+                      : 'bg-slate-600'
+                  }`}
+                />
+              </button>
+            </div>
 
             {/* 2. Stylus Pen (Rotulador mano alzada) */}
             <button
@@ -550,22 +634,7 @@ export const WhiteboardAnnotationOverlay: React.FC<WhiteboardAnnotationOverlayPr
               <span className="hidden sm:inline">Resaltador</span>
             </button>
 
-            {/* 6. Laser Pointer (Puntero Láser Virtual) */}
-            <button
-              type="button"
-              onClick={() => setActiveTool('laser')}
-              className={`p-2.5 rounded-xl flex items-center gap-1.5 transition-all cursor-pointer font-bold text-xs ${
-                activeTool === 'laser'
-                  ? 'bg-red-500 text-white shadow-[0_0_14px_rgba(239,68,68,0.5)]'
-                  : 'text-red-400 hover:text-white hover:bg-red-500/20'
-              }`}
-              title="Puntero Láser: Tocar y señalar puntos en la pizarra interactiva"
-            >
-              <Zap className="w-4 h-4" />
-              <span className="hidden sm:inline">Láser</span>
-            </button>
-
-            {/* 7. Eraser (Borrador) */}
+            {/* 6. Eraser (Borrador) */}
             <button
               type="button"
               onClick={() => setActiveTool('eraser')}

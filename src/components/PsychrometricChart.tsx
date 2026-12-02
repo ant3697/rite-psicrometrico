@@ -31,6 +31,7 @@ import {
   UNE_EN_16798_CAT2_WINTER,
   UNE_EN_16798_CAT3_SUMMER,
   UNE_EN_16798_CAT3_WINTER,
+  PARAM_LABELS_ES,
 } from '../utils/psychrolib';
 import {
   computeEnthalpyDeviations,
@@ -47,6 +48,7 @@ import {
 import { FlyCarpetCarrierDiagram } from './FlyCarpetCarrierDiagram';
 import { FlyCarpetMollierDiagram } from './FlyCarpetMollierDiagram';
 import { FloatingPointWindow } from './FloatingPointWindow';
+import { DiagramParamBadge } from './DiagramParamBadge';
 import {
   getCarrierDewPointOnSaturation,
   getCarrierWetBulbPointOnSaturation,
@@ -75,10 +77,16 @@ import {
   Lock,
   Unlock,
   Pen,
+  Pin,
+  Edit2,
+  X,
+  Zap,
 } from 'lucide-react';
 import { ChartContextMenu, ContextMenuTarget } from './ChartContextMenu';
 import { FloatingLayersWindow } from './FloatingLayersWindow';
 import { WhiteboardAnnotationOverlay } from './WhiteboardAnnotationOverlay';
+import { DaikinActionsModal } from './DaikinActionsModal';
+import { DaikinActionResult } from '../utils/daikinActionsEngine';
 
 export function getPointDesignation(name: string, fallbackIndex?: number): string {
   if (!name) return fallbackIndex !== undefined ? `P${fallbackIndex + 1}` : 'P1';
@@ -146,6 +154,8 @@ interface PsychrometricChartProps {
   isMaximized?: boolean;
   onTogglePdiFullscreen?: () => void;
   onExitPdiFullscreen?: () => void;
+  onApplyDaikinAction?: (result: DaikinActionResult) => void;
+  onOpenDaikinModal?: () => void;
 }
 
 // Geometric helpers for anti-collision label layout
@@ -271,9 +281,15 @@ export const PsychrometricChart: React.FC<PsychrometricChartProps> = ({
   isMaximized: propIsMaximized,
   onTogglePdiFullscreen: propOnTogglePdiFullscreen,
   onExitPdiFullscreen: propOnExitPdiFullscreen,
+  onApplyDaikinAction,
+  onOpenDaikinModal,
 }) => {
   const chartContainerRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+
+  // Daikin Psychrometric Actions Modal state (14 actions)
+  const [isDaikinModalOpen, setIsDaikinModalOpen] = useState<boolean>(false);
+  const [daikinModalPointId, setDaikinModalPointId] = useState<string | null>(null);
 
   // Whiteboard Annotations PDI state
   const [showWhiteboard, setShowWhiteboard] = useState<boolean>(showWhiteboardByDefault);
@@ -351,6 +367,54 @@ export const PsychrometricChart: React.FC<PsychrometricChartProps> = ({
     [points, pressure, onUpdatePoint, onUpdatePointCoordinates]
   );
 
+  // Direct Diagram Badge inline editing state & handlers
+  const [chartEditingParam, setChartEditingParam] = useState<{ pointId: string; param: PsychroParamKey } | null>(null);
+  const [chartEditVal, setChartEditVal] = useState<string>('');
+
+  const handleStartChartEdit = useCallback(
+    (pointId: string, param: PsychroParamKey, initialDisplayVal: number | string) => {
+      setChartEditingParam({ pointId, param });
+      setChartEditVal(typeof initialDisplayVal === 'number' ? initialDisplayVal.toString() : initialDisplayVal);
+    },
+    []
+  );
+
+  const handleStepChartEdit = useCallback((delta: number) => {
+    setChartEditVal((prev) => {
+      const cur = parseFloat(prev.replace(',', '.')) || 0;
+      const next = +(cur + delta).toFixed(2);
+      return next.toFixed(1);
+    });
+  }, []);
+
+  const handleCommitChartEdit = useCallback(
+    (pointId: string, param: PsychroParamKey, rawVal: string) => {
+      const clean = rawVal.trim().replace(',', '.');
+      let val = parseFloat(clean);
+      if (!isNaN(val) && isFinite(val)) {
+        if (param === 'w') {
+          // In SI, user enters g/kg -> convert to kg/kg; in IP, grains/lb -> convert to kg/kg
+          val = units === 'IP' ? UnitConvert.grainsLbToKgkg(val) : val / 1000;
+        } else if (units === 'IP') {
+          if (param === 'tdb' || param === 'twb' || param === 'tdp') {
+            val = UnitConvert.fToC(val);
+          } else if (param === 'h') {
+            val = UnitConvert.btuLbToKJkg(val);
+          } else if (param === 'v') {
+            val = UnitConvert.ft3lbToM3kg(val);
+          }
+        }
+        handleCommitParamValue(pointId, param, val);
+      }
+      setChartEditingParam(null);
+    },
+    [units, handleCommitParamValue]
+  );
+
+  const handleCancelChartEdit = useCallback(() => {
+    setChartEditingParam(null);
+  }, []);
+
   // Lock Zoom & Pan State (Especial para pantallas táctiles: fija la vista para mover puntos sin desplazar el diagrama)
   const [internalPanZoomLocked, setInternalPanZoomLocked] = useState(false);
   const isPanZoomLocked = propPanZoomLocked !== undefined ? propPanZoomLocked : internalPanZoomLocked;
@@ -384,8 +448,8 @@ export const PsychrometricChart: React.FC<PsychrometricChartProps> = ({
     }
   }, [labelMode, onChangeLabelDisplayMode]);
 
-  // Floating Point Window inspector state for selected point (defaults to false to prevent duplicate popups)
-  const [showPointInspector, setShowPointInspector] = useState<boolean>(false);
+  // Floating Point Window inspector state for selected point (linked and enabled by default)
+  const [showPointInspector, setShowPointInspector] = useState<boolean>(true);
 
   // Floating Layers Window state (accessible especially when maximized)
   const [showLayersWindow, setShowLayersWindow] = useState<boolean>(false);
@@ -713,6 +777,24 @@ export const PsychrometricChart: React.FC<PsychrometricChartProps> = ({
     tdp: number;
     v: number;
   } | null>(null);
+
+  const [lastHoverCoords, setLastHoverCoords] = useState<{
+    x: number;
+    y: number;
+    tdb: number;
+    w: number;
+    rh: number;
+    h: number;
+    twb: number;
+    tdp: number;
+    v: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (hoverCoords) {
+      setLastHoverCoords(hoverCoords);
+    }
+  }, [hoverCoords]);
 
   // Coordinate mapping: Tdb, W -> SVG X, Y (Carrier Chart)
   // Accounts for the official Carrier slanted dry-bulb isotherms matching FlyCarpetCarrierDiagram
@@ -1304,6 +1386,9 @@ export const PsychrometricChart: React.FC<PsychrometricChartProps> = ({
   };
 
   const handleSvgClick = (e: React.MouseEvent) => {
+    if (chartEditingParam) {
+      setChartEditingParam(null);
+    }
     if (draggedPointId || (isPanning && hasMovedRef.current)) return;
     if (hoveredProtractorSHR !== null) {
       setSelectedSHR((prev) => (prev === hoveredProtractorSHR ? null : hoveredProtractorSHR));
@@ -2284,82 +2369,40 @@ export const PsychrometricChart: React.FC<PsychrometricChartProps> = ({
           </span>
         </button>
 
-        {/* Toggle Floating Point Window in Main Chart */}
-        {selectedPointId && !teachingMode && (
-          <button
-            onClick={() => setShowPointInspector((prev) => !prev)}
-            className={`flex items-center gap-1.5 px-2 py-0.5 rounded-[6px] text-xs font-semibold transition-all ml-1 ${
-              showPointInspector
-                ? 'bg-amber-400/25 text-amber-300 border border-amber-400/50'
-                : 'text-slate-400 hover:text-white hover:bg-white/10'
-            }`}
-            title={showPointInspector ? 'Ocultar ventana flotante de puntos' : 'Mostrar ventana flotante de puntos'}
-          >
-            <span className="w-2 h-2 rounded-full bg-amber-400" />
-            <span className="hidden sm:inline">Ficha de Punto</span>
-          </button>
-        )}
-      </div>
+        {/* Toggle Unified Floating Psychrometric Window (Funde Punto + Cursor) */}
+        <button
+          onClick={() => setShowPointInspector((prev) => !prev)}
+          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] text-xs font-semibold transition-all ml-1 cursor-pointer ${
+            showPointInspector
+              ? 'bg-amber-400/25 text-amber-300 border border-amber-400/50 shadow-sm'
+              : 'text-slate-400 hover:text-white hover:bg-white/10'
+          }`}
+          title={showPointInspector ? 'Ocultar ventana unificada de valores psicrométricos' : 'Mostrar ventana unificada de valores psicrométricos'}
+        >
+          <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+          <span className="hidden sm:inline">Valores Psicrométricos</span>
+        </button>
 
-      {/* Floating Thermodynamic Inspector HUD (under cursor) - Bottom-right corner (hidden when Ocultar Etiquetas is active) */}
-      {layers.pointLabels && hoverCoords && (
-        <div className="absolute bottom-3 right-4 z-20 bg-slate-900/95 backdrop-blur-md px-3.5 py-1.5 rounded-xl border border-cyan-500/40 text-xs shadow-2xl pointer-events-none transition-all">
-          <div className="flex items-center gap-3 font-mono text-[11px] tabular-nums">
-            <div>
-              <span className="text-slate-400">Tbs: </span>
-              <span className="text-cyan-300 font-bold">
-                {units === 'IP'
-                  ? `${UnitConvert.cToF(hoverCoords.tdb).toFixed(1)}°F`
-                  : `${hoverCoords.tdb.toFixed(1)}°C`}
-              </span>
-            </div>
-            <div>
-              <span className="text-slate-400">HR: </span>
-              <span className="text-emerald-400 font-bold">{hoverCoords.rh.toFixed(1)}%</span>
-            </div>
-            <div>
-              <span className="text-slate-400">Tbh: </span>
-              <span className="text-blue-300 font-medium">
-                {units === 'IP'
-                  ? `${UnitConvert.cToF(hoverCoords.twb).toFixed(1)}°F`
-                  : `${hoverCoords.twb.toFixed(1)}°C`}
-              </span>
-            </div>
-            <div>
-              <span className="text-slate-400">Tpr: </span>
-              <span className="text-indigo-300 font-medium">
-                {units === 'IP'
-                  ? `${UnitConvert.cToF(hoverCoords.tdp).toFixed(1)}°F`
-                  : `${hoverCoords.tdp.toFixed(1)}°C`}
-              </span>
-            </div>
-            <div>
-              <span className="text-slate-400">W: </span>
-              <span className="text-amber-300 font-bold">
-                {units === 'IP'
-                  ? `${(hoverCoords.w * 7000).toFixed(1)} gr/lb`
-                  : `${(hoverCoords.w * 1000).toFixed(2)} g/kg`}
-              </span>
-            </div>
-            <div>
-              <span className="text-slate-400">h: </span>
-              <span className="text-rose-300 font-medium">
-                {units === 'IP'
-                  ? `${UnitConvert.kJkgToBtuLb(hoverCoords.h).toFixed(1)} BTU/lb`
-                  : `${hoverCoords.h.toFixed(1)} kJ/kg`}
-              </span>
-            </div>
-            <div>
-              <span className="text-slate-400">v: </span>
-              <span className="text-purple-300 font-medium">
-                {units === 'IP'
-                  ? `${(hoverCoords.v * 16.0185).toFixed(2)} ft³/lb`
-                  : `${hoverCoords.v.toFixed(3)} m³/kg`}
-              </span>
-            </div>
-          </div>
-        </div>
-      )}
+        {/* Botón Modular Acciones Psicrométricas (14 Acciones entre Puntos) */}
+        <button
+          onClick={() => {
+            setDaikinModalPointId(selectedPointId);
+            setIsDaikinModalOpen(true);
+          }}
+          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] text-xs font-semibold transition-all ml-1 cursor-pointer ${
+            isDaikinModalOpen
+              ? 'bg-amber-400 text-black shadow-md ring-1 ring-amber-300 font-bold'
+              : 'bg-gradient-to-r from-amber-500/20 to-cyan-500/20 hover:from-amber-500/30 hover:to-cyan-500/30 text-amber-300 border border-amber-400/40 hover:text-white shadow-sm'
+          }`}
+          title="Acciones psicrométricas modulares entre puntos (14 procesos)"
+        >
+          <Zap className="w-3.5 h-3.5 text-amber-400 fill-amber-400/40" />
+          <span className="hidden sm:inline">Acciones</span>
+          <span className="px-1.5 py-0.2 rounded text-[10px] font-mono font-bold bg-amber-400/30 text-amber-200 border border-amber-400/40">
+            14
+          </span>
+        </button>
+      </div>
 
       {/* Floating Isolated Process HUD Banner: Only in single-chart view, never in splitView where it is placed outside the canvas */}
       {!isSplitView && isolatedProcessInfo && (
@@ -2426,10 +2469,9 @@ export const PsychrometricChart: React.FC<PsychrometricChartProps> = ({
         </div>
       )}
 
-      {/* Draggable, Minimizable, Maximizable & Closeable Point Window in Main Chart View */}
-      {!teachingMode && selectedPointId && showPointInspector && (() => {
-        const selectedPt = points.find((p) => p.id === selectedPointId);
-        if (!selectedPt) return null;
+      {/* Draggable, Minimizable, Maximizable & Closeable Unified Psychrometric Window (Funde Punto + Cursor) */}
+      {showPointInspector && (() => {
+        const selectedPt = points.find((p) => p.id === selectedPointId) || null;
         return (
           <FloatingPointWindow
             point={selectedPt}
@@ -2445,6 +2487,26 @@ export const PsychrometricChart: React.FC<PsychrometricChartProps> = ({
             units={units}
             storageKey="main_chart_point_window_pos"
             defaultPosition={{ x: 24, y: 76 }}
+            cursorCoords={hoverCoords || lastHoverCoords}
+            isCursorLive={Boolean(hoverCoords)}
+            isDraggingPoint={Boolean(draggedPointId)}
+            chartType={chartType}
+            onAddPointAtCoordinates={onAddPointAtCoordinates}
+            onUpdatePoint={onUpdatePoint}
+            onUpdateAirflow={(pointId, vFlow, mFlow) => {
+              const pt = points.find((p) => p.id === pointId);
+              if (pt && onUpdatePoint) {
+                onUpdatePoint({
+                  ...pt,
+                  volumeFlow: vFlow,
+                  massFlow: mFlow,
+                });
+              }
+            }}
+            onOpenDaikinModal={() => {
+              setDaikinModalPointId(selectedPointId);
+              setIsDaikinModalOpen(true);
+            }}
           />
         );
       })()}
@@ -2468,6 +2530,31 @@ export const PsychrometricChart: React.FC<PsychrometricChartProps> = ({
         </div>
       )}
 
+      {/* Banner indicador cuando hay parámetros fijados en el punto activo */}
+      {selectedPointId && (() => {
+        const selPt = points.find((p) => p.id === selectedPointId);
+        if (!selPt || !selPt.fixedParams || selPt.fixedParams.length === 0) return null;
+        return (
+          <div className="absolute top-11 left-1/2 -translate-x-1/2 z-30 bg-[#0a0a0c]/95 border border-amber-400/80 rounded-xl px-3 py-1 flex items-center gap-2 text-xs text-amber-200 shadow-2xl backdrop-blur-md select-none">
+            <Pin className="w-3.5 h-3.5 fill-amber-400 text-amber-400 shrink-0" />
+            <span className="font-semibold text-[11px] font-mono">
+              Fijado en {getPointDesignation(selPt.name)}: {selPt.fixedParams.map((p) => PARAM_LABELS_ES[p]?.short || p).join(', ')}
+            </span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleClearPointFixedParams(selPt.id);
+              }}
+              className="text-amber-400 hover:text-white underline text-[10.5px] cursor-pointer ml-1.5 shrink-0"
+              title="Desfijar todos los parámetros de este punto"
+            >
+              Desfijar
+            </button>
+          </div>
+        );
+      })()}
+
       {/* Main SVG Canvas: Diagram takes full container width and height */}
       <svg
         ref={svgRef}
@@ -2479,6 +2566,7 @@ export const PsychrometricChart: React.FC<PsychrometricChartProps> = ({
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
+        onMouseLeave={() => setHoverCoords(null)}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
@@ -3009,6 +3097,103 @@ export const PsychrometricChart: React.FC<PsychrometricChartProps> = ({
             />
           )}
 
+          {/* Punto Foco de Referencia Canónico (24°C, 50% HR / Confort ASHRAE Benchmark) */}
+          {layers.focalPointRef && (() => {
+            const tFoco = 24.0;
+            const rhFoco = 50.0;
+            const wFoco = getWFromTdbRh(tFoco, rhFoco, pressure);
+            const [fx, fy] = coordToPixel(tFoco, wFoco);
+            const isExisting = points.some(
+              (p) => Math.abs(p.tdb - 24.0) < 0.25 && Math.abs(p.rh - 50.0) < 1.0
+            );
+
+            return (
+              <g
+                key="canonical-focal-point"
+                className="focal-point-layer cursor-pointer group"
+                onClick={() => {
+                  if (!isExisting) {
+                    onAddPointAtCoordinates(tFoco, wFoco);
+                  }
+                }}
+              >
+                {/* Crosshairs */}
+                <line
+                  x1={fx - 18}
+                  y1={fy}
+                  x2={fx + 18}
+                  y2={fy}
+                  stroke="#F59E0B"
+                  strokeWidth="1.6"
+                  strokeDasharray="2,2"
+                />
+                <line
+                  x1={fx}
+                  y1={fy - 18}
+                  x2={fx}
+                  y2={fy + 18}
+                  stroke="#F59E0B"
+                  strokeWidth="1.6"
+                  strokeDasharray="2,2"
+                />
+
+                {/* Concentric circles */}
+                <circle
+                  cx={fx}
+                  cy={fy}
+                  r="12"
+                  fill="rgba(245, 158, 11, 0.15)"
+                  stroke="#F59E0B"
+                  strokeWidth="1.6"
+                  strokeDasharray="4,2"
+                />
+                <circle
+                  cx={fx}
+                  cy={fy}
+                  r="5"
+                  fill="#F59E0B"
+                  stroke="#FFFFFF"
+                  strokeWidth="1.5"
+                />
+                <circle cx={fx} cy={fy} r="1.5" fill="#000000" />
+
+                {/* Badge Label */}
+                <g transform={`translate(${fx + 14}, ${fy - 14})`}>
+                  <rect
+                    x="-4"
+                    y="-12"
+                    width="190"
+                    height="26"
+                    rx="5"
+                    fill="rgba(15, 23, 42, 0.94)"
+                    stroke="#F59E0B"
+                    strokeWidth="1.4"
+                    filter="drop-shadow(0 2px 6px rgba(0,0,0,0.8))"
+                  />
+                  <text
+                    x="5"
+                    y="-1"
+                    fill="#FBBF24"
+                    fontSize="9"
+                    fontWeight="bold"
+                    fontFamily="Plus Jakarta Sans, sans-serif"
+                  >
+                    🎯 Punto Foco (24.0°C, 50% HR)
+                  </text>
+                  <text
+                    x="5"
+                    y="10"
+                    fill="#94A3B8"
+                    fontSize="7.5"
+                    fontFamily="Fira Code, monospace"
+                  >
+                    {isExisting ? '✓ Presente en Puntos del Proyecto' : '+ Clic para añadir a Puntos'}
+                  </text>
+                </g>
+              </g>
+            );
+          })()}
+
           {/* OTS Psychrochart Feature A: Multi-Scenario Condition Overlays */}
           {overlayConditions.map((cond) => {
             if (!cond.isOverlayVisible) return null;
@@ -3083,28 +3268,32 @@ export const PsychrometricChart: React.FC<PsychrometricChartProps> = ({
 
           {layers.processes && (
             <g className="processes-layer">
-              {processes.map((proc) => {
-                const isIsolated = isProcessIsolated(proc);
-                if (hasActiveIsolation && !isIsolated && !dimOtherProcesses) {
-                  return null;
-                }
+              {(() => {
+                const renderedProcIds = new Set<string>();
+                return processes.map((proc, procIdx) => {
+                  if (!proc || !proc.id || renderedProcIds.has(proc.id)) return null;
+                  renderedProcIds.add(proc.id);
+                  const isIsolated = isProcessIsolated(proc);
+                  if (hasActiveIsolation && !isIsolated && !dimOtherProcesses) {
+                    return null;
+                  }
 
-                const ptFrom = points.find((p) => p.id === proc.fromPointId);
-                const ptTo = points.find((p) => p.id === proc.toPointId);
-                if (!ptFrom || !ptTo) return null;
+                  const ptFrom = points.find((p) => p.id === proc.fromPointId);
+                  const ptTo = points.find((p) => p.id === proc.toPointId);
+                  if (!ptFrom || !ptTo) return null;
 
-                const [x1, y1] = coordToPixel(ptFrom.tdb, ptFrom.w);
-                const [x2, y2] = coordToPixel(ptTo.tdb, ptTo.w);
+                  const [x1, y1] = coordToPixel(ptFrom.tdb, ptFrom.w);
+                  const [x2, y2] = coordToPixel(ptTo.tdb, ptTo.w);
 
-                const procColor = proc.color || (themeStyles.isDark ? '#38BDF8' : '#0284C7');
-                const placedBadge = labelLayout.placedProcessLabels.find((l) => l.processId === proc.id);
-                const lineOpacity = hasActiveIsolation && !isIsolated ? 0.12 : 1;
-                const lineWidth = isIsolated && hasActiveIsolation ? '5' : '3.5';
+                  const procColor = proc.color || (themeStyles.isDark ? '#38BDF8' : '#0284C7');
+                  const placedBadge = labelLayout.placedProcessLabels.find((l) => l.processId === proc.id);
+                  const lineOpacity = hasActiveIsolation && !isIsolated ? 0.12 : 1;
+                  const lineWidth = isIsolated && hasActiveIsolation ? '5' : '3.5';
 
-                return (
-                  <g
-                    key={proc.id}
-                    opacity={lineOpacity}
+                  return (
+                    <g
+                      key={`proc-${proc.id}-${procIdx}`}
+                      opacity={lineOpacity}
                     className="cursor-pointer group"
                     onContextMenu={(e) => {
                       e.preventDefault();
@@ -3117,28 +3306,126 @@ export const PsychrometricChart: React.FC<PsychrometricChartProps> = ({
                       });
                     }}
                   >
-                    {/* Wide Invisible Hit-Area for effortless clicking and right-clicking */}
-                    <line
-                      x1={x1}
-                      y1={y1}
-                      x2={x2}
-                      y2={y2}
-                      stroke="transparent"
-                      strokeWidth="18"
-                    />
+                    {/* Process Line & Resulting Point Presentation */}
+                    {(() => {
+                      const isMixing = proc.type === 'mixing' || proc.type === 'mixed_air' || Boolean(proc.secondaryFromPointId);
+                      const ptSec = proc.secondaryFromPointId ? points.find((p) => p.id === proc.secondaryFromPointId) : null;
 
-                    {/* Process Line */}
-                    <line
-                      x1={x1}
-                      y1={y1}
-                      x2={x2}
-                      y2={y2}
-                      stroke={procColor}
-                      strokeWidth={lineWidth}
-                      strokeDasharray={proc.type === 'zone_load' ? '6,3' : undefined}
-                      markerEnd={proc.type === 'mixing' ? 'url(#process-arrow-amber)' : 'url(#process-arrow)'}
-                      filter={isIsolated && hasActiveIsolation ? 'drop-shadow(0 0 6px rgba(56,189,248,0.8))' : undefined}
-                    />
+                      if (isMixing && ptSec) {
+                        const [xs, ys] = coordToPixel(ptSec.tdb, ptSec.w);
+                        return (
+                          <g key={`mixing-flow-${proc.id}`}>
+                            {/* Hit-areas for both streams */}
+                            <line x1={x1} y1={y1} x2={xs} y2={ys} stroke="transparent" strokeWidth="20" />
+
+                            {/* 1. LÍNEA MAESTRA QUE UNE DIRECTAMENTE P1 CON P2 */}
+                            <line
+                              x1={x1}
+                              y1={y1}
+                              x2={xs}
+                              y2={ys}
+                              stroke={procColor}
+                              strokeWidth={lineWidth}
+                              strokeDasharray="6,4"
+                              opacity={0.75}
+                            />
+
+                            {/* 2. Vector Corriente 1 hacia el punto de mezcla Pm sobre la recta */}
+                            <line
+                              x1={x1}
+                              y1={y1}
+                              x2={x2}
+                              y2={y2}
+                              stroke={procColor}
+                              strokeWidth={lineWidth}
+                              markerEnd="url(#process-arrow-amber)"
+                              filter={isIsolated && hasActiveIsolation ? 'drop-shadow(0 0 6px rgba(56,189,248,0.8))' : undefined}
+                            />
+
+                            {/* 3. Vector Corriente 2 hacia el punto de mezcla Pm sobre la recta */}
+                            <line
+                              x1={xs}
+                              y1={ys}
+                              x2={x2}
+                              y2={y2}
+                              stroke={procColor}
+                              strokeWidth={lineWidth}
+                              markerEnd="url(#process-arrow-amber)"
+                              filter={isIsolated && hasActiveIsolation ? 'drop-shadow(0 0 6px rgba(56,189,248,0.8))' : undefined}
+                            />
+
+                            {/* 4. Marcador y Halo del Punto de Mezcla Pm sobre la recta que une ambos puntos */}
+                            <circle
+                              cx={x2}
+                              cy={y2}
+                              r="13"
+                              fill="none"
+                              stroke="#F59E0B"
+                              strokeWidth="2.2"
+                              strokeDasharray="4,2"
+                              className="animate-pulse"
+                            />
+                            <circle
+                              cx={x2}
+                              cy={y2}
+                              r="6"
+                              fill="#F59E0B"
+                              stroke="#FFFFFF"
+                              strokeWidth="2"
+                            />
+                            <circle cx={x2} cy={y2} r="2" fill="#000000" />
+                          </g>
+                        );
+                      }
+
+                      return (
+                        <g key={`standard-flow-${proc.id}`}>
+                          {/* Wide Invisible Hit-Area for effortless clicking and right-clicking */}
+                          <line
+                            x1={x1}
+                            y1={y1}
+                            x2={x2}
+                            y2={y2}
+                            stroke="transparent"
+                            strokeWidth="18"
+                          />
+
+                          {/* Process Line */}
+                          <line
+                            x1={x1}
+                            y1={y1}
+                            x2={x2}
+                            y2={y2}
+                            stroke={procColor}
+                            strokeWidth={lineWidth}
+                            strokeDasharray={proc.type === 'zone_load' ? '6,3' : undefined}
+                            markerEnd={proc.type === 'mixing' || proc.type === 'mixed_air' ? 'url(#process-arrow-amber)' : 'url(#process-arrow)'}
+                            filter={isIsolated && hasActiveIsolation ? 'drop-shadow(0 0 6px rgba(56,189,248,0.8))' : undefined}
+                          />
+
+                          {/* Marcador y Halo Destacado en el Punto Resultado P2 */}
+                          <circle
+                            cx={x2}
+                            cy={y2}
+                            r="11"
+                            fill="none"
+                            stroke={procColor}
+                            strokeWidth="1.8"
+                            strokeDasharray="3,2"
+                            className="animate-pulse"
+                            opacity={0.85}
+                          />
+                          <circle
+                            cx={x2}
+                            cy={y2}
+                            r="4.5"
+                            fill={procColor}
+                            stroke="#FFFFFF"
+                            strokeWidth="1.2"
+                          />
+                        </g>
+                      );
+                    })()}
 
                     {/* OTS Feature C: Apparatus Dew Point (ADP) Projection line and Saturation Marker */}
                     {proc.adp !== undefined && proc.adp > -25 && (
@@ -3278,7 +3565,8 @@ export const PsychrometricChart: React.FC<PsychrometricChartProps> = ({
                     )}
                   </g>
                 );
-              })}
+              });
+              })()}
             </g>
           )}
 
@@ -3442,8 +3730,8 @@ export const PsychrometricChart: React.FC<PsychrometricChartProps> = ({
             );
           })()}
 
-          {/* Teaching Overlays: Projections to axes and Mixture Lever Ruler */}
-          {(teachingGuidePointId || (teachingMode && selectedPointId)) && (() => {
+          {/* Teaching Overlays: Projections to axes, Interactive Value Badges and Mixture Lever Ruler */}
+          {(teachingGuidePointId || selectedPointId) && (() => {
             const targetId = teachingGuidePointId || selectedPointId;
             const guidePt = points.find((p) => p.id === targetId);
             if (!guidePt || guidePt.hidden) return null;
@@ -3510,8 +3798,39 @@ export const PsychrometricChart: React.FC<PsychrometricChartProps> = ({
               return teachingGuideParam === param ? 1 : 0.2;
             };
 
+            const badgeTdbX = isCarrier
+              ? Math.max(margin.left + 2, Math.min(rightX - 124, bottomTdbX - 60))
+              : leftX + 4;
+            const badgeTdbY = isCarrier
+              ? bottomY - 26
+              : Math.max(margin.top + 4, Math.min(bottomY - 26, py - 13));
+
+            const badgeWX = isCarrier
+              ? rightX - 126
+              : Math.max(margin.left + 2, Math.min(rightX - 124, px - 60));
+            const badgeWY = isCarrier
+              ? Math.max(margin.top + 4, Math.min(bottomY - 26, py - 13))
+              : bottomY - 26;
+
+            const badgeTdpX = Math.max(margin.left + 4, Math.min(rightX - 130, pDewX - 126));
+            const badgeTdpY = Math.max(margin.top + 4, Math.min(bottomY - 26, pDewY - 26));
+            const badgeTdpBottomX = Math.max(margin.left + 2, Math.min(rightX - 124, bottomTdpX - 60));
+
+            const badgeTwbX = Math.max(margin.left + 4, Math.min(rightX - 130, pWbX - 126));
+            const badgeTwbY = Math.max(margin.top + 4, Math.min(bottomY - 26, pWbY - 26));
+            const badgeTwbBottomX = Math.max(margin.left + 2, Math.min(rightX - 124, bottomTwbX - 60));
+
+            const badgeHX = Math.max(margin.left + 4, Math.min(rightX - 126, pHScaleX - 60));
+            const badgeHY = Math.max(margin.top + 4, Math.min(bottomY - 26, pHScaleY - 26));
+
+            const badgeRhX = Math.max(margin.left + 10, Math.min(rightX - 120, px + 22));
+            const badgeRhY = Math.max(margin.top + 10, Math.min(bottomY - 30, py - 20));
+
+            const badgeVX = Math.max(margin.left + 10, Math.min(rightX - 120, px + vDx - 44));
+            const badgeVY = Math.max(margin.top + 10, Math.min(bottomY - 26, py + vDy + 6));
+
             return (
-              <g className="teaching-projections-layer pointer-events-none">
+              <g className="teaching-projections-layer">
                 {/* 1. Dry Bulb Projection */}
                 <g className="proyeccion-tbs" opacity={getParamOpacity('tdb')}>
                   {isCarrier ? (
@@ -3524,31 +3843,30 @@ export const PsychrometricChart: React.FC<PsychrometricChartProps> = ({
                         stroke="#F59E0B"
                         strokeWidth="2"
                         strokeDasharray="4,3"
+                        className="pointer-events-none"
                       />
                       {showTdbWBadges && (
-                        <g>
-                          <rect
-                            x={bottomTdbX - 38}
-                            y={bottomY - 22}
-                            width="76"
-                            height="18"
-                            rx="3"
-                            fill="#0a0a0c"
-                            stroke="#F59E0B"
-                            strokeWidth="1.2"
-                          />
-                          <text
-                            x={bottomTdbX}
-                            y={bottomY - 9}
-                            textAnchor="middle"
-                            fill="#F59E0B"
-                            fontSize="9.5"
-                            fontWeight="bold"
-                            fontFamily="JetBrains Mono"
-                          >
-                            Tbs: {guidePt.tdb.toFixed(1)}°C
-                          </text>
-                        </g>
+                        <DiagramParamBadge
+                          param="tdb"
+                          label="Tbs"
+                          point={guidePt}
+                          displayValue={units === 'IP' ? `${UnitConvert.cToF(guidePt.tdb).toFixed(1)} °F` : `${guidePt.tdb.toFixed(1)} °C`}
+                          currentNumeric={units === 'IP' ? +UnitConvert.cToF(guidePt.tdb).toFixed(1) : +guidePt.tdb.toFixed(1)}
+                          step={0.1}
+                          unit={units === 'IP' ? '°F' : '°C'}
+                          color="#F59E0B"
+                          x={badgeTdbX}
+                          y={badgeTdbY}
+                          isFixed={guidePt.fixedParams?.includes('tdb') ?? false}
+                          isEditing={chartEditingParam?.pointId === guidePt.id && chartEditingParam?.param === 'tdb'}
+                          editVal={chartEditVal}
+                          onToggleFix={() => handleTogglePointFixParam(guidePt.id, 'tdb')}
+                          onStartEdit={() => handleStartChartEdit(guidePt.id, 'tdb', units === 'IP' ? +UnitConvert.cToF(guidePt.tdb).toFixed(1) : +guidePt.tdb.toFixed(1))}
+                          onCommit={(valStr) => handleCommitChartEdit(guidePt.id, 'tdb', valStr)}
+                          onCancel={handleCancelChartEdit}
+                          onStep={handleStepChartEdit}
+                          onChangeEditVal={setChartEditVal}
+                        />
                       )}
                     </g>
                   ) : (
@@ -3561,31 +3879,30 @@ export const PsychrometricChart: React.FC<PsychrometricChartProps> = ({
                         stroke="#F59E0B"
                         strokeWidth="2"
                         strokeDasharray="4,3"
+                        className="pointer-events-none"
                       />
                       {showTdbWBadges && (
-                        <g>
-                          <rect
-                            x={leftX + 4}
-                            y={py - 9}
-                            width="76"
-                            height="18"
-                            rx="3"
-                            fill="#0a0a0c"
-                            stroke="#F59E0B"
-                            strokeWidth="1.2"
-                          />
-                          <text
-                            x={leftX + 42}
-                            y={py + 4}
-                            textAnchor="middle"
-                            fill="#F59E0B"
-                            fontSize="9.5"
-                            fontWeight="bold"
-                            fontFamily="JetBrains Mono"
-                          >
-                            Tbs: {guidePt.tdb.toFixed(1)}°C
-                          </text>
-                        </g>
+                        <DiagramParamBadge
+                          param="tdb"
+                          label="Tbs"
+                          point={guidePt}
+                          displayValue={units === 'IP' ? `${UnitConvert.cToF(guidePt.tdb).toFixed(1)} °F` : `${guidePt.tdb.toFixed(1)} °C`}
+                          currentNumeric={units === 'IP' ? +UnitConvert.cToF(guidePt.tdb).toFixed(1) : +guidePt.tdb.toFixed(1)}
+                          step={0.1}
+                          unit={units === 'IP' ? '°F' : '°C'}
+                          color="#F59E0B"
+                          x={badgeTdbX}
+                          y={badgeTdbY}
+                          isFixed={guidePt.fixedParams?.includes('tdb') ?? false}
+                          isEditing={chartEditingParam?.pointId === guidePt.id && chartEditingParam?.param === 'tdb'}
+                          editVal={chartEditVal}
+                          onToggleFix={() => handleTogglePointFixParam(guidePt.id, 'tdb')}
+                          onStartEdit={() => handleStartChartEdit(guidePt.id, 'tdb', units === 'IP' ? +UnitConvert.cToF(guidePt.tdb).toFixed(1) : +guidePt.tdb.toFixed(1))}
+                          onCommit={(valStr) => handleCommitChartEdit(guidePt.id, 'tdb', valStr)}
+                          onCancel={handleCancelChartEdit}
+                          onStep={handleStepChartEdit}
+                          onChangeEditVal={setChartEditVal}
+                        />
                       )}
                     </g>
                   )}
@@ -3603,31 +3920,30 @@ export const PsychrometricChart: React.FC<PsychrometricChartProps> = ({
                         stroke="#38BDF8"
                         strokeWidth="2"
                         strokeDasharray="4,3"
+                        className="pointer-events-none"
                       />
                       {showTdbWBadges && (
-                        <g>
-                          <rect
-                            x={rightX - 86}
-                            y={py - 9}
-                            width="82"
-                            height="18"
-                            rx="3"
-                            fill="#0a0a0c"
-                            stroke="#38BDF8"
-                            strokeWidth="1.2"
-                          />
-                          <text
-                            x={rightX - 45}
-                            y={py + 4}
-                            textAnchor="middle"
-                            fill="#38BDF8"
-                            fontSize="9.5"
-                            fontWeight="bold"
-                            fontFamily="JetBrains Mono"
-                          >
-                            w: {(guidePt.w * 1000).toFixed(2)} g/kg
-                          </text>
-                        </g>
+                        <DiagramParamBadge
+                          param="w"
+                          label="w"
+                          point={guidePt}
+                          displayValue={units === 'IP' ? `${(guidePt.w * 7000).toFixed(1)} gr/lb` : `${(guidePt.w * 1000).toFixed(2)} g/kg`}
+                          currentNumeric={units === 'IP' ? +(guidePt.w * 7000).toFixed(1) : +(guidePt.w * 1000).toFixed(2)}
+                          step={0.1}
+                          unit={units === 'IP' ? 'gr/lb' : 'g/kg'}
+                          color="#38BDF8"
+                          x={badgeWX}
+                          y={badgeWY}
+                          isFixed={guidePt.fixedParams?.includes('w') ?? false}
+                          isEditing={chartEditingParam?.pointId === guidePt.id && chartEditingParam?.param === 'w'}
+                          editVal={chartEditVal}
+                          onToggleFix={() => handleTogglePointFixParam(guidePt.id, 'w')}
+                          onStartEdit={() => handleStartChartEdit(guidePt.id, 'w', units === 'IP' ? +(guidePt.w * 7000).toFixed(1) : +(guidePt.w * 1000).toFixed(2))}
+                          onCommit={(valStr) => handleCommitChartEdit(guidePt.id, 'w', valStr)}
+                          onCancel={handleCancelChartEdit}
+                          onStep={handleStepChartEdit}
+                          onChangeEditVal={setChartEditVal}
+                        />
                       )}
                     </g>
                   ) : (
@@ -3640,208 +3956,199 @@ export const PsychrometricChart: React.FC<PsychrometricChartProps> = ({
                         stroke="#38BDF8"
                         strokeWidth="2"
                         strokeDasharray="4,3"
+                        className="pointer-events-none"
                       />
                       {showTdbWBadges && (
-                        <g>
-                          <rect
-                            x={px - 43}
-                            y={bottomY - 22}
-                            width="86"
-                            height="18"
-                            rx="3"
-                            fill="#0a0a0c"
-                            stroke="#38BDF8"
-                            strokeWidth="1.2"
-                          />
-                          <text
-                            x={px}
-                            y={bottomY - 9}
-                            textAnchor="middle"
-                            fill="#38BDF8"
-                            fontSize="9.5"
-                            fontWeight="bold"
-                            fontFamily="JetBrains Mono"
-                          >
-                            x: {(guidePt.w * 1000).toFixed(2)} g/kg
-                          </text>
-                        </g>
+                        <DiagramParamBadge
+                          param="w"
+                          label="x"
+                          point={guidePt}
+                          displayValue={units === 'IP' ? `${(guidePt.w * 7000).toFixed(1)} gr/lb` : `${(guidePt.w * 1000).toFixed(2)} g/kg`}
+                          currentNumeric={units === 'IP' ? +(guidePt.w * 7000).toFixed(1) : +(guidePt.w * 1000).toFixed(2)}
+                          step={0.1}
+                          unit={units === 'IP' ? 'gr/lb' : 'g/kg'}
+                          color="#38BDF8"
+                          x={badgeWX}
+                          y={badgeWY}
+                          isFixed={guidePt.fixedParams?.includes('w') ?? false}
+                          isEditing={chartEditingParam?.pointId === guidePt.id && chartEditingParam?.param === 'w'}
+                          editVal={chartEditVal}
+                          onToggleFix={() => handleTogglePointFixParam(guidePt.id, 'w')}
+                          onStartEdit={() => handleStartChartEdit(guidePt.id, 'w', units === 'IP' ? +(guidePt.w * 7000).toFixed(1) : +(guidePt.w * 1000).toFixed(2))}
+                          onCommit={(valStr) => handleCommitChartEdit(guidePt.id, 'w', valStr)}
+                          onCancel={handleCancelChartEdit}
+                          onStep={handleStepChartEdit}
+                          onChangeEditVal={setChartEditVal}
+                        />
                       )}
                     </g>
                   )}
                 </g>
 
-                {/* 3 to 7. Other Projections (Rocío, Húmedo, Entalpía, HR, Volumen) - Shown only in Estado 3: Todas */}
+                {/* 3 to 7. Other Projections (Rocío, Húmedo, Entalpía, HR, Volumen) - Shown in Estado 3: Todas */}
                 {showOtherProjections && (
                   <>
                     {/* 3. Dew Point Projection (Horizontal to Línea de Rocío) */}
                     <g className="proyeccion-tpr-linea-de-rocio" opacity={getParamOpacity('tdp')}>
-                  <line
-                    x1={px}
-                    y1={py}
-                    x2={pDewX}
-                    y2={pDewY}
-                    stroke="#10B981"
-                    strokeWidth="2.5"
-                    strokeDasharray="4,3"
-                  />
-                  {/* Drop-line from Línea de Rocío to bottom axis */}
-                  <line
-                    x1={pDewX}
-                    y1={pDewY}
-                    x2={bottomTdpX}
-                    y2={bottomY}
-                    stroke="#10B981"
-                    strokeWidth="1.5"
-                    strokeDasharray="3,3"
-                    opacity="0.85"
-                  />
-                  {/* Target ring planted directly ON the Línea de Rocío */}
-                  <circle cx={pDewX} cy={pDewY} r="7.5" fill="#10B981" stroke="#FFFFFF" strokeWidth="2" filter="drop-shadow(0 0 6px #10B981)" />
-                  <circle cx={pDewX} cy={pDewY} r="3" fill="#0a0a0c" />
-                  
-                  {/* Badge directly beside the Línea de Rocío */}
-                  {showValueBadges && (
-                    <g transform={`translate(${Math.max(margin.left + 4, pDewX - 110)}, ${Math.max(margin.top + 4, pDewY - 26)})`}>
-                      <rect
-                        x="0"
-                        y="0"
-                        width="106"
-                        height="21"
-                        rx="4"
-                        fill="#0a0a0c"
+                      <line
+                        x1={px}
+                        y1={py}
+                        x2={pDewX}
+                        y2={pDewY}
+                        stroke="#10B981"
+                        strokeWidth="2.5"
+                        strokeDasharray="4,3"
+                        className="pointer-events-none"
+                      />
+                      {/* Drop-line from Línea de Rocío to bottom axis */}
+                      <line
+                        x1={pDewX}
+                        y1={pDewY}
+                        x2={bottomTdpX}
+                        y2={bottomY}
                         stroke="#10B981"
                         strokeWidth="1.5"
-                        filter="drop-shadow(0 2px 6px rgba(0,0,0,0.85))"
+                        strokeDasharray="3,3"
+                        opacity="0.85"
+                        className="pointer-events-none"
                       />
-                      <text
-                        x="53"
-                        y="14.5"
-                        textAnchor="middle"
-                        fill="#10B981"
-                        fontSize="10"
-                        fontWeight="bold"
-                        fontFamily="JetBrains Mono"
-                      >
-                        Tpr: {tdp.toFixed(1)}°C (Rocío)
-                      </text>
-                    </g>
-                  )}
+                      {/* Target ring planted directly ON the Línea de Rocío */}
+                      <circle cx={pDewX} cy={pDewY} r="7.5" fill="#10B981" stroke="#FFFFFF" strokeWidth="2" filter="drop-shadow(0 0 6px #10B981)" className="pointer-events-none" />
+                      <circle cx={pDewX} cy={pDewY} r="3" fill="#0a0a0c" className="pointer-events-none" />
+                      
+                      {/* Badge directly beside the Línea de Rocío */}
+                      {showOtherBadges && (
+                        <DiagramParamBadge
+                          param="tdp"
+                          label="Tpr"
+                          subLabel="(Rocío)"
+                          point={guidePt}
+                          displayValue={units === 'IP' ? `${UnitConvert.cToF(tdp).toFixed(1)} °F` : `${tdp.toFixed(1)} °C`}
+                          currentNumeric={units === 'IP' ? +UnitConvert.cToF(tdp).toFixed(1) : +tdp.toFixed(1)}
+                          step={0.1}
+                          unit={units === 'IP' ? '°F' : '°C'}
+                          color="#10B981"
+                          x={badgeTdpX}
+                          y={badgeTdpY}
+                          isFixed={guidePt.fixedParams?.includes('tdp') ?? false}
+                          isEditing={chartEditingParam?.pointId === guidePt.id && chartEditingParam?.param === 'tdp'}
+                          editVal={chartEditVal}
+                          onToggleFix={() => handleTogglePointFixParam(guidePt.id, 'tdp')}
+                          onStartEdit={() => handleStartChartEdit(guidePt.id, 'tdp', units === 'IP' ? +UnitConvert.cToF(tdp).toFixed(1) : +tdp.toFixed(1))}
+                          onCommit={(valStr) => handleCommitChartEdit(guidePt.id, 'tdp', valStr)}
+                          onCancel={handleCancelChartEdit}
+                          onStep={handleStepChartEdit}
+                          onChangeEditVal={setChartEditVal}
+                        />
+                      )}
 
-                  {/* Axis indicator at bottom */}
-                  {showValueBadges && (
-                    <g transform={`translate(${bottomTdpX}, ${bottomY})`}>
-                      <rect
-                        x="-36"
-                        y="-22"
-                        width="72"
-                        height="18"
-                        rx="3"
-                        fill="#0a0a0c"
-                        stroke="#10B981"
-                        strokeWidth="1.2"
+                      {/* Axis indicator at bottom */}
+                      {showOtherBadges && (
+                        <DiagramParamBadge
+                          param="tdp"
+                          label="Tpr"
+                          point={guidePt}
+                          displayValue={units === 'IP' ? `${UnitConvert.cToF(tdp).toFixed(1)} °F` : `${tdp.toFixed(1)} °C`}
+                          currentNumeric={units === 'IP' ? +UnitConvert.cToF(tdp).toFixed(1) : +tdp.toFixed(1)}
+                          step={0.1}
+                          unit={units === 'IP' ? '°F' : '°C'}
+                          color="#10B981"
+                          x={badgeTdpBottomX}
+                          y={bottomY - 26}
+                          isFixed={guidePt.fixedParams?.includes('tdp') ?? false}
+                          isEditing={chartEditingParam?.pointId === guidePt.id && chartEditingParam?.param === 'tdp'}
+                          editVal={chartEditVal}
+                          onToggleFix={() => handleTogglePointFixParam(guidePt.id, 'tdp')}
+                          onStartEdit={() => handleStartChartEdit(guidePt.id, 'tdp', units === 'IP' ? +UnitConvert.cToF(tdp).toFixed(1) : +tdp.toFixed(1))}
+                          onCommit={(valStr) => handleCommitChartEdit(guidePt.id, 'tdp', valStr)}
+                          onCancel={handleCancelChartEdit}
+                          onStep={handleStepChartEdit}
+                          onChangeEditVal={setChartEditVal}
+                        />
+                      )}
+                    </g>
+
+                    {/* 4. Wet Bulb Projection (along wet-bulb slope to Línea de Rocío) */}
+                    <g className="proyeccion-tbh-linea-de-rocio" opacity={getParamOpacity('twb')}>
+                      <line
+                        x1={px}
+                        y1={py}
+                        x2={pWbX}
+                        y2={pWbY}
+                        stroke="#A855F7"
+                        strokeWidth="2.5"
+                        strokeDasharray="4,3"
+                        className="pointer-events-none"
                       />
-                      <text
-                        x="0"
-                        y="-9"
-                        textAnchor="middle"
-                        fill="#10B981"
-                        fontSize="9.5"
-                        fontWeight="bold"
-                        fontFamily="JetBrains Mono"
-                      >
-                        Tpr: {tdp.toFixed(1)}°C
-                      </text>
-                    </g>
-                  )}
-                </g>
-
-                {/* 4. Wet Bulb Projection (along wet-bulb slope to Línea de Rocío) */}
-                <g className="proyeccion-tbh-linea-de-rocio" opacity={getParamOpacity('twb')}>
-                  <line
-                    x1={px}
-                    y1={py}
-                    x2={pWbX}
-                    y2={pWbY}
-                    stroke="#A855F7"
-                    strokeWidth="2.5"
-                    strokeDasharray="4,3"
-                  />
-                  {/* Drop-line from Línea de Rocío to bottom axis */}
-                  <line
-                    x1={pWbX}
-                    y1={pWbY}
-                    x2={bottomTwbX}
-                    y2={bottomY}
-                    stroke="#A855F7"
-                    strokeWidth="1.5"
-                    strokeDasharray="3,3"
-                    opacity="0.85"
-                  />
-                  {/* Target ring planted directly ON the Línea de Rocío */}
-                  <circle cx={pWbX} cy={pWbY} r="7.5" fill="#A855F7" stroke="#FFFFFF" strokeWidth="2" filter="drop-shadow(0 0 6px #A855F7)" />
-                  <circle cx={pWbX} cy={pWbY} r="3" fill="#0a0a0c" />
-
-                  {/* Badge directly beside the Línea de Rocío */}
-                  {showValueBadges && (
-                    <g transform={`translate(${Math.max(margin.left + 4, pWbX - 110)}, ${Math.max(margin.top + 4, pWbY - 26)})`}>
-                      <rect
-                        x="0"
-                        y="0"
-                        width="106"
-                        height="21"
-                        rx="4"
-                        fill="#0a0a0c"
+                      {/* Drop-line from Línea de Rocío to bottom axis */}
+                      <line
+                        x1={pWbX}
+                        y1={pWbY}
+                        x2={bottomTwbX}
+                        y2={bottomY}
                         stroke="#A855F7"
                         strokeWidth="1.5"
-                        filter="drop-shadow(0 2px 6px rgba(0,0,0,0.85))"
+                        strokeDasharray="3,3"
+                        opacity="0.85"
+                        className="pointer-events-none"
                       />
-                      <text
-                        x="53"
-                        y="14.5"
-                        textAnchor="middle"
-                        fill="#A855F7"
-                        fontSize="10"
-                        fontWeight="bold"
-                        fontFamily="JetBrains Mono"
-                      >
-                        Tbh: {twb.toFixed(1)}°C (Rocío)
-                      </text>
-                    </g>
-                  )}
+                      {/* Target ring planted directly ON the Línea de Rocío */}
+                      <circle cx={pWbX} cy={pWbY} r="7.5" fill="#A855F7" stroke="#FFFFFF" strokeWidth="2" filter="drop-shadow(0 0 6px #A855F7)" className="pointer-events-none" />
+                      <circle cx={pWbX} cy={pWbY} r="3" fill="#0a0a0c" className="pointer-events-none" />
 
-                  {/* Axis indicator at bottom */}
-                  {showValueBadges && (
-                    <g transform={`translate(${bottomTwbX}, ${bottomY})`}>
-                      <rect
-                        x="-36"
-                        y="-22"
-                        width="72"
-                        height="18"
-                        rx="3"
-                        fill="#0a0a0c"
-                        stroke="#A855F7"
-                        strokeWidth="1.2"
-                      />
-                      <text
-                        x="0"
-                        y="-9"
-                        textAnchor="middle"
-                        fill="#A855F7"
-                        fontSize="9.5"
-                        fontWeight="bold"
-                        fontFamily="JetBrains Mono"
-                      >
-                        Tbh: {twb.toFixed(1)}°C
-                      </text>
-                    </g>
-                  )}
-                </g>
+                      {/* Badge directly beside the Línea de Rocío */}
+                      {showOtherBadges && (
+                        <DiagramParamBadge
+                          param="twb"
+                          label="Tbh"
+                          subLabel="(Rocío)"
+                          point={guidePt}
+                          displayValue={units === 'IP' ? `${UnitConvert.cToF(twb).toFixed(1)} °F` : `${twb.toFixed(1)} °C`}
+                          currentNumeric={units === 'IP' ? +UnitConvert.cToF(twb).toFixed(1) : +twb.toFixed(1)}
+                          step={0.1}
+                          unit={units === 'IP' ? '°F' : '°C'}
+                          color="#A855F7"
+                          x={badgeTwbX}
+                          y={badgeTwbY}
+                          isFixed={guidePt.fixedParams?.includes('twb') ?? false}
+                          isEditing={chartEditingParam?.pointId === guidePt.id && chartEditingParam?.param === 'twb'}
+                          editVal={chartEditVal}
+                          onToggleFix={() => handleTogglePointFixParam(guidePt.id, 'twb')}
+                          onStartEdit={() => handleStartChartEdit(guidePt.id, 'twb', units === 'IP' ? +UnitConvert.cToF(twb).toFixed(1) : +twb.toFixed(1))}
+                          onCommit={(valStr) => handleCommitChartEdit(guidePt.id, 'twb', valStr)}
+                          onCancel={handleCancelChartEdit}
+                          onStep={handleStepChartEdit}
+                          onChangeEditVal={setChartEditVal}
+                        />
+                      )}
 
-                {/* 5. Specific Enthalpy Projection (Extended to Outer Enthalpy Scale) */}
-                {(() => {
-                  const badgeX = Math.max(margin.left - 45, Math.min(rightX - 100, pHScaleX - 45));
-                  const badgeY = Math.max(margin.top - 20, Math.min(bottomY - 25, pHScaleY - 24));
-                  return (
+                      {/* Axis indicator at bottom */}
+                      {showOtherBadges && (
+                        <DiagramParamBadge
+                          param="twb"
+                          label="Tbh"
+                          point={guidePt}
+                          displayValue={units === 'IP' ? `${UnitConvert.cToF(twb).toFixed(1)} °F` : `${twb.toFixed(1)} °C`}
+                          currentNumeric={units === 'IP' ? +UnitConvert.cToF(twb).toFixed(1) : +twb.toFixed(1)}
+                          step={0.1}
+                          unit={units === 'IP' ? '°F' : '°C'}
+                          color="#A855F7"
+                          x={badgeTwbBottomX}
+                          y={bottomY - 26}
+                          isFixed={guidePt.fixedParams?.includes('twb') ?? false}
+                          isEditing={chartEditingParam?.pointId === guidePt.id && chartEditingParam?.param === 'twb'}
+                          editVal={chartEditVal}
+                          onToggleFix={() => handleTogglePointFixParam(guidePt.id, 'twb')}
+                          onStartEdit={() => handleStartChartEdit(guidePt.id, 'twb', units === 'IP' ? +UnitConvert.cToF(twb).toFixed(1) : +twb.toFixed(1))}
+                          onCommit={(valStr) => handleCommitChartEdit(guidePt.id, 'twb', valStr)}
+                          onCancel={handleCancelChartEdit}
+                          onStep={handleStepChartEdit}
+                          onChangeEditVal={setChartEditVal}
+                        />
+                      )}
+                    </g>
+
+                    {/* 5. Specific Enthalpy Projection (Extended to Outer Enthalpy Scale) */}
                     <g className="proyeccion-h" opacity={getParamOpacity('h')}>
                       <line
                         x1={px}
@@ -3851,43 +4158,35 @@ export const PsychrometricChart: React.FC<PsychrometricChartProps> = ({
                         stroke="#4ADE80"
                         strokeWidth="2.5"
                         strokeDasharray="4,3"
+                        className="pointer-events-none"
                       />
-                      <circle cx={pHScaleX} cy={pHScaleY} r="6" fill="#4ADE80" stroke="#FFFFFF" strokeWidth="1.5" />
-                      {showValueBadges && (
-                        <g transform={`translate(${badgeX}, ${badgeY})`}>
-                          <rect
-                            x="0"
-                            y="0"
-                            width="96"
-                            height="20"
-                            rx="4"
-                            fill="#0a0a0c"
-                            stroke="#4ADE80"
-                            strokeWidth="1.5"
-                            filter="drop-shadow(0 2px 6px rgba(0,0,0,0.85))"
-                          />
-                          <text
-                            x="48"
-                            y="14"
-                            textAnchor="middle"
-                            fill="#4ADE80"
-                            fontSize="10"
-                            fontWeight="bold"
-                            fontFamily="JetBrains Mono"
-                          >
-                            h: {guidePt.h.toFixed(1)} kJ/kg
-                          </text>
-                        </g>
+                      <circle cx={pHScaleX} cy={pHScaleY} r="6" fill="#4ADE80" stroke="#FFFFFF" strokeWidth="1.5" className="pointer-events-none" />
+                      {showOtherBadges && (
+                        <DiagramParamBadge
+                          param="h"
+                          label="h"
+                          point={guidePt}
+                          displayValue={units === 'IP' ? `${UnitConvert.kJkgToBtuLb(guidePt.h).toFixed(1)} BTU/lb` : `${guidePt.h.toFixed(1)} kJ/kg`}
+                          currentNumeric={units === 'IP' ? +UnitConvert.kJkgToBtuLb(guidePt.h).toFixed(1) : +guidePt.h.toFixed(1)}
+                          step={0.1}
+                          unit={units === 'IP' ? 'BTU/lb' : 'kJ/kg'}
+                          color="#4ADE80"
+                          x={badgeHX}
+                          y={badgeHY}
+                          isFixed={guidePt.fixedParams?.includes('h') ?? false}
+                          isEditing={chartEditingParam?.pointId === guidePt.id && chartEditingParam?.param === 'h'}
+                          editVal={chartEditVal}
+                          onToggleFix={() => handleTogglePointFixParam(guidePt.id, 'h')}
+                          onStartEdit={() => handleStartChartEdit(guidePt.id, 'h', units === 'IP' ? +UnitConvert.kJkgToBtuLb(guidePt.h).toFixed(1) : +guidePt.h.toFixed(1))}
+                          onCommit={(valStr) => handleCommitChartEdit(guidePt.id, 'h', valStr)}
+                          onCancel={handleCancelChartEdit}
+                          onStep={handleStepChartEdit}
+                          onChangeEditVal={setChartEditVal}
+                        />
                       )}
                     </g>
-                  );
-                })()}
 
-                {/* 6. Relative Humidity Isoline Highlight & Badge */}
-                {(() => {
-                  const rhBadgeX = Math.max(margin.left + 10, Math.min(rightX - 95, px + 22));
-                  const rhBadgeY = Math.max(margin.top + 10, Math.min(bottomY - 30, py - 20));
-                  return (
+                    {/* 6. Relative Humidity Isoline Highlight & Badge */}
                     <g className="proyeccion-rh" opacity={getParamOpacity('rh')}>
                       <path
                         d={`M ${rhP1x} ${rhP1y} Q ${px} ${py} ${rhP2x} ${rhP2y}`}
@@ -3895,79 +4194,73 @@ export const PsychrometricChart: React.FC<PsychrometricChartProps> = ({
                         stroke="#F43F5E"
                         strokeWidth="3.5"
                         opacity="0.9"
+                        className="pointer-events-none"
                       />
-                      {showValueBadges && (
-                        <g transform={`translate(${rhBadgeX}, ${rhBadgeY})`}>
-                          <rect
-                            x="0"
-                            y="0"
-                            width="86"
-                            height="20"
-                            rx="4"
-                            fill="#0a0a0c"
-                            stroke="#F43F5E"
-                            strokeWidth="1.5"
-                            filter="drop-shadow(0 2px 6px rgba(0,0,0,0.85))"
-                          />
-                          <text
-                            x="43"
-                            y="14"
-                            textAnchor="middle"
-                            fill="#F43F5E"
-                            fontSize="10"
-                            fontWeight="bold"
-                            fontFamily="JetBrains Mono"
-                          >
-                            HR: {guidePt.rh.toFixed(1)}%
-                          </text>
-                        </g>
+                      {showOtherBadges && (
+                        <DiagramParamBadge
+                          param="rh"
+                          label="HR"
+                          point={guidePt}
+                          displayValue={`${guidePt.rh.toFixed(1)}%`}
+                          currentNumeric={+guidePt.rh.toFixed(1)}
+                          step={0.1}
+                          unit="%"
+                          color="#F43F5E"
+                          x={badgeRhX}
+                          y={badgeRhY}
+                          isFixed={guidePt.fixedParams?.includes('rh') ?? false}
+                          isEditing={chartEditingParam?.pointId === guidePt.id && chartEditingParam?.param === 'rh'}
+                          editVal={chartEditVal}
+                          onToggleFix={() => handleTogglePointFixParam(guidePt.id, 'rh')}
+                          onStartEdit={() => handleStartChartEdit(guidePt.id, 'rh', +guidePt.rh.toFixed(1))}
+                          onCommit={(valStr) => handleCommitChartEdit(guidePt.id, 'rh', valStr)}
+                          onCancel={handleCancelChartEdit}
+                          onStep={handleStepChartEdit}
+                          onChangeEditVal={setChartEditVal}
+                        />
                       )}
                     </g>
-                  );
-                })()}
 
-                {/* 7. Specific Volume Guideline & Badge */}
-                <g className="proyeccion-v" opacity={getParamOpacity('v')}>
-                  <line
-                    x1={px + vDx}
-                    y1={py + vDy}
-                    x2={px - vDx}
-                    y2={py - vDy}
-                    stroke="#06B6D4"
-                    strokeWidth="1.8"
-                    strokeDasharray="5,4"
-                    opacity="0.8"
-                  />
-                  {showValueBadges && (
-                    <g transform={`translate(${Math.min(rightX - 95, px + vDx - 44)}, ${Math.min(bottomY - 25, py + vDy + 6)})`}>
-                      <rect
-                        x="0"
-                        y="0"
-                        width="88"
-                        height="19"
-                        rx="3"
-                        fill="#0a0a0c"
+                    {/* 7. Specific Volume Guideline & Badge */}
+                    <g className="proyeccion-v" opacity={getParamOpacity('v')}>
+                      <line
+                        x1={px + vDx}
+                        y1={py + vDy}
+                        x2={px - vDx}
+                        y2={py - vDy}
                         stroke="#06B6D4"
-                        strokeWidth="1.5"
-                        filter="drop-shadow(0 2px 5px rgba(0,0,0,0.8))"
+                        strokeWidth="1.8"
+                        strokeDasharray="5,4"
+                        opacity="0.8"
+                        className="pointer-events-none"
                       />
-                      <text
-                        x="44"
-                        y="14"
-                        textAnchor="middle"
-                        fill="#06B6D4"
-                        fontSize="9"
-                        fontWeight="bold"
-                        fontFamily="JetBrains Mono"
-                      >
-                        v: {guidePt.v.toFixed(3)} m³/kg
-                      </text>
+                      {showOtherBadges && (
+                        <DiagramParamBadge
+                          param="v"
+                          label="v"
+                          point={guidePt}
+                          displayValue={units === 'IP' ? `${UnitConvert.m3kgToFt3lb(guidePt.v).toFixed(3)} ft³/lb` : `${guidePt.v.toFixed(3)} m³/kg`}
+                          currentNumeric={units === 'IP' ? +UnitConvert.m3kgToFt3lb(guidePt.v).toFixed(3) : +guidePt.v.toFixed(3)}
+                          step={0.1}
+                          unit={units === 'IP' ? 'ft³/lb' : 'm³/kg'}
+                          color="#06B6D4"
+                          x={badgeVX}
+                          y={badgeVY}
+                          isFixed={guidePt.fixedParams?.includes('v') ?? false}
+                          isEditing={chartEditingParam?.pointId === guidePt.id && chartEditingParam?.param === 'v'}
+                          editVal={chartEditVal}
+                          onToggleFix={() => handleTogglePointFixParam(guidePt.id, 'v')}
+                          onStartEdit={() => handleStartChartEdit(guidePt.id, 'v', units === 'IP' ? +UnitConvert.m3kgToFt3lb(guidePt.v).toFixed(3) : +guidePt.v.toFixed(3))}
+                          onCommit={(valStr) => handleCommitChartEdit(guidePt.id, 'v', valStr)}
+                          onCancel={handleCancelChartEdit}
+                          onStep={handleStepChartEdit}
+                          onChangeEditVal={setChartEditVal}
+                        />
+                      )}
                     </g>
-                  )}
-                </g>
-              </>
-            )}
-          </g>
+                  </>
+                )}
+              </g>
             );
           })()}
 
@@ -4059,37 +4352,46 @@ export const PsychrometricChart: React.FC<PsychrometricChartProps> = ({
           {/* Interactive State Points */}
           <g className="state-points-layer">
             {/* 1. Point markers and selection halos */}
-            {points.map((pt) => {
-              const isPtIsolated = isPointIsolated(pt.id);
-              if (hasActiveIsolation && !isPtIsolated && !dimOtherProcesses) {
-                return null;
-              }
-              const isSelected = pt.id === selectedPointId;
-              const ptOpacity = hasActiveIsolation && !isPtIsolated ? 0.15 : (pt.hidden ? 0.85 : 1);
-              const [px, py] = coordToPixel(pt.tdb, pt.w);
+            {(() => {
+              const renderedPointIds = new Set<string>();
+              return points.map((pt, ptIdx) => {
+                if (!pt || !pt.id || renderedPointIds.has(pt.id)) {
+                  return null;
+                }
+                renderedPointIds.add(pt.id);
+                const isPtIsolated = isPointIsolated(pt.id);
+                if (hasActiveIsolation && !isPtIsolated && !dimOtherProcesses) {
+                  return null;
+                }
+                const isSelected = pt.id === selectedPointId;
+                const ptOpacity = hasActiveIsolation && !isPtIsolated ? 0.15 : (pt.hidden ? 0.85 : 1);
+                const [px, py] = coordToPixel(pt.tdb, pt.w);
 
-              return (
-                <g
-                  key={pt.id}
-                  data-point-id={pt.id}
-                  transform={`translate(${px}, ${py})`}
-                  className={hasActiveIsolation && !isPtIsolated ? 'pointer-events-none' : 'cursor-grab active:cursor-grabbing'}
-                  opacity={ptOpacity}
-                  style={{ touchAction: 'none' }}
+                return (
+                  <g
+                    key={`point-${pt.id}-${ptIdx}`}
+                    data-point-id={pt.id}
+                    transform={`translate(${px}, ${py})`}
+                    className={hasActiveIsolation && !isPtIsolated ? 'pointer-events-none' : 'cursor-grab active:cursor-grabbing'}
+                    opacity={ptOpacity}
+                    style={{ touchAction: 'none' }}
                   onClick={(e) => {
                     e.stopPropagation();
                     onSelectPoint(pt.id);
+                    setShowPointInspector(true);
                   }}
                   onMouseDown={(e) => {
                     e.stopPropagation();
                     setDraggedPointId(pt.id);
                     onSelectPoint(pt.id);
+                    setShowPointInspector(true);
                   }}
                   onTouchStart={(e) => {
                     e.stopPropagation();
                     if (e.cancelable) e.preventDefault();
                     setDraggedPointId(pt.id);
                     onSelectPoint(pt.id);
+                    setShowPointInspector(true);
                     setIsPanning(false);
                   }}
                   onTouchMove={(e) => {
@@ -4098,8 +4400,24 @@ export const PsychrometricChart: React.FC<PsychrometricChartProps> = ({
                     if (e.touches.length >= 1) {
                       const t = e.touches[0];
                       const { x: rawPx, y: rawPy } = getSvgCursorPoint(t);
-                      const [tdb, w] = pixelToCoord(rawPx, rawPy);
-                      onUpdatePointCoordinates(pt.id, tdb, Math.max(0, w));
+                      let [targetTdb, targetW] = pixelToCoord(rawPx, rawPy);
+                      const ws = getSaturationHumidityRatio(targetTdb, pressure);
+                      if (pt.fixedParams?.includes('w')) {
+                        targetW = pt.fixedValues?.w ?? pt.w;
+                      } else if (pt.fixedParams?.includes('tdb')) {
+                        targetTdb = pt.fixedValues?.tdb ?? pt.tdb;
+                      } else if (pt.fixedParams?.includes('rh')) {
+                        const fixedRh = pt.fixedValues?.rh ?? pt.rh;
+                        targetW = getWFromTdbRh(targetTdb, fixedRh, pressure);
+                      } else if (pt.fixedParams?.includes('h')) {
+                        const fixedH = pt.fixedValues?.h ?? pt.h;
+                        targetW = getWFromEnthalpy(targetTdb, fixedH);
+                      } else if (pt.fixedParams?.includes('twb')) {
+                        const fixedTwb = pt.fixedValues?.twb ?? pt.twb;
+                        targetW = getWFromTdbTwb(targetTdb, Math.min(targetTdb, fixedTwb), pressure);
+                      }
+                      targetW = Math.max(0.0001, Math.min(ws, targetW));
+                      onUpdatePointCoordinates(pt.id, targetTdb, targetW);
                     }
                   }}
                   onTouchEnd={(e) => {
@@ -4167,25 +4485,29 @@ export const PsychrometricChart: React.FC<PsychrometricChartProps> = ({
                   <circle r="4" fill={pt.color} />
                 </g>
               );
-            })}
+            });
+            })()}
 
             {/* 2. Anti-collision Point Labels and Leaders (Never overlap each other, lines, or points) */}
             {layers.pointLabels && labelMode !== 'none' &&
-              labelLayout.placedPointLabels.map((lbl) => {
-                const pt = points.find((p) => p.id === lbl.pointId);
-                if (!pt || pt.hidden) return null;
-                const isPtIsolated = isPointIsolated(pt.id);
-                if (hasActiveIsolation && !isPtIsolated && !dimOtherProcesses) {
-                  return null;
-                }
-                const lblOpacity = hasActiveIsolation && !isPtIsolated ? 0.15 : 1;
-                const isSelected = pt.id === selectedPointId;
+              (() => {
+                const renderedLabelIds = new Set<string>();
+                return labelLayout.placedPointLabels.map((lbl, lblIdx) => {
+                  const pt = points.find((p) => p.id === lbl.pointId);
+                  if (!pt || pt.hidden || renderedLabelIds.has(lbl.pointId)) return null;
+                  renderedLabelIds.add(lbl.pointId);
+                  const isPtIsolated = isPointIsolated(pt.id);
+                  if (hasActiveIsolation && !isPtIsolated && !dimOtherProcesses) {
+                    return null;
+                  }
+                  const lblOpacity = hasActiveIsolation && !isPtIsolated ? 0.15 : 1;
+                  const isSelected = pt.id === selectedPointId;
 
-                return (
-                  <g
-                    key={`lbl-${pt.id}`}
-                    className="cursor-pointer group"
-                    opacity={lblOpacity}
+                  return (
+                    <g
+                      key={`lbl-${pt.id}-${lblIdx}`}
+                      className="cursor-pointer group"
+                      opacity={lblOpacity}
                     onClick={(e) => {
                       e.stopPropagation();
                       onSelectPoint(pt.id);
@@ -4221,33 +4543,53 @@ export const PsychrometricChart: React.FC<PsychrometricChartProps> = ({
                     )}
 
                     {/* Non-overlapping Label Badge */}
-                    <g transform={`translate(${lbl.boxX}, ${lbl.boxY})`}>
-                      <rect
-                        x="0"
-                        y="0"
-                        width={lbl.width}
-                        height={lbl.height}
-                        rx="4"
-                        fill={themeStyles.isDark ? 'rgba(15, 23, 42, 0.94)' : 'rgba(255, 255, 255, 0.97)'}
-                        stroke={isSelected ? pt.color : themeStyles.frameStroke}
-                        strokeWidth={isSelected ? '2' : '1.2'}
-                        filter={themeStyles.isDark ? 'drop-shadow(0 2px 4px rgba(0,0,0,0.7))' : 'drop-shadow(0 1px 3px rgba(0,0,0,0.12))'}
-                      />
-                      <circle cx="7" cy={lbl.height / 2} r="2.5" fill={pt.color} />
-                      <text
-                        x="13"
-                        y={lbl.height / 2 + 3.5}
-                        fill={themeStyles.isDark ? '#F8FAFC' : '#0F172A'}
-                        fontSize="9.5"
-                        fontWeight="bold"
-                        fontFamily="JetBrains Mono, monospace"
-                      >
-                        {getPointDesignation(pt.name)}
-                      </text>
-                    </g>
+                    {(() => {
+                      const hasFixed = pt.fixedParams && pt.fixedParams.length > 0;
+                      const badgeW = lbl.width + (hasFixed ? 12 : 0);
+                      return (
+                        <g transform={`translate(${lbl.boxX}, ${lbl.boxY})`}>
+                          <rect
+                            x="0"
+                            y="0"
+                            width={badgeW}
+                            height={lbl.height}
+                            rx="4"
+                            fill={themeStyles.isDark ? 'rgba(15, 23, 42, 0.94)' : 'rgba(255, 255, 255, 0.97)'}
+                            stroke={isSelected ? pt.color : hasFixed ? '#F59E0B' : themeStyles.frameStroke}
+                            strokeWidth={isSelected ? '2' : '1.2'}
+                            filter={themeStyles.isDark ? 'drop-shadow(0 2px 4px rgba(0,0,0,0.7))' : 'drop-shadow(0 1px 3px rgba(0,0,0,0.12))'}
+                          />
+                          <circle cx="7" cy={lbl.height / 2} r="2.5" fill={pt.color} />
+                          <text
+                            x="13"
+                            y={lbl.height / 2 + 3.5}
+                            fill={themeStyles.isDark ? '#F8FAFC' : '#0F172A'}
+                            fontSize="9.5"
+                            fontWeight="bold"
+                            fontFamily="JetBrains Mono, monospace"
+                          >
+                            {getPointDesignation(pt.name)}
+                          </text>
+                          {hasFixed && (
+                            <g transform={`translate(${badgeW - 11}, ${lbl.height / 2 - 4.5})`}>
+                              <title>
+                                {`Fijado: ${pt.fixedParams!.map((p) => PARAM_LABELS_ES[p]?.short || p).join(', ')}`}
+                              </title>
+                              <path
+                                d="M 2 1 L 7 1 L 6 4 L 8 6 L 5 6 L 5 9 L 4 9 L 4 6 L 1 6 L 3 4 Z"
+                                fill="#F59E0B"
+                                stroke="#B45309"
+                                strokeWidth="0.5"
+                              />
+                            </g>
+                          )}
+                        </g>
+                      );
+                    })()}
                   </g>
                 );
-              })}
+              });
+              })()}
           </g>
 
           {/* Room Condition Line (Recta de Maniobra) & ADP intersection */}
@@ -4816,16 +5158,6 @@ export const PsychrometricChart: React.FC<PsychrometricChartProps> = ({
         </g>
       </svg>
 
-      {/* Bottom Panning, Navigation and Keyboard Movement Hint */}
-      <div className="absolute bottom-2 left-4 z-10 hidden sm:flex items-center gap-1.5 text-[10px] text-slate-400 font-mono pointer-events-none bg-black/60 backdrop-blur-sm px-2 py-0.5 rounded-md border border-white/5">
-        <Move className="w-3 h-3 text-cyan-400 shrink-0" />
-        <span>
-          {selectedPointId
-            ? '🎯 Punto seleccionado: Usa las flechas (← ↑ → ↓) para mover con precisión (0.1° / 0.1g · Shift: 0.5 · Alt: 0.01) · Esc para deseleccionar'
-            : 'Arrastra para mover · Rueda para zoom · Selecciona un punto y usa flechas (← ↑ → ↓) para ajuste fino'}
-        </span>
-      </div>
-
       {/* Whiteboard Annotation Overlay for Interactive Whiteboard (PDI) */}
       {showWhiteboard && (
         <WhiteboardAnnotationOverlay
@@ -4875,8 +5207,33 @@ export const PsychrometricChart: React.FC<PsychrometricChartProps> = ({
           onTogglePanZoomLock={togglePanZoomLocked}
           onToggleFixParam={handleTogglePointFixParam}
           onClearFixedParams={handleClearPointFixedParams}
+          onOpenDaikinActions={(pointId) => {
+            setDaikinModalPointId(pointId);
+            setIsDaikinModalOpen(true);
+          }}
         />
       )}
+
+      {/* Daikin Actions Modal (14 Modular Psychrometric Actions) */}
+      <DaikinActionsModal
+        isOpen={isDaikinModalOpen}
+        onClose={() => setIsDaikinModalOpen(false)}
+        points={points}
+        pressure={pressure}
+        units={units}
+        initialFromPointId={daikinModalPointId || selectedPointId}
+        onApplyAction={(res) => {
+          if (onApplyDaikinAction) {
+            onApplyDaikinAction(res);
+          } else {
+            if (!points.some((p) => p.id === res.toPoint.id)) {
+              onAddPointAtCoordinates(res.toPoint.tdb, res.toPoint.w);
+            }
+          }
+          onSelectPoint(res.toPoint.id);
+        }}
+        onAddPointAtCoordinates={onAddPointAtCoordinates}
+      />
     </div>
   );
 };

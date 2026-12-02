@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { ProcessConnection, StatePoint, UnitSystem } from '../types/psychrometrics';
 import { UnitConvert } from '../utils/psychrolib';
-import { Trash2, ArrowRight, Activity, Snowflake, AlertTriangle, Wind, Info, Check, Edit2, Shuffle, Plus, Target } from 'lucide-react';
+import { Trash2, ArrowRight, Activity, Snowflake, AlertTriangle, Wind, Info, Check, Edit2, Shuffle, Plus, Target, Zap } from 'lucide-react';
 
 interface ProcessesTableProps {
   processes: ProcessConnection[];
@@ -12,6 +12,7 @@ interface ProcessesTableProps {
   onOpenCoilModelerModal?: () => void;
   onOpenAirMixingModal?: () => void;
   onOpenShrModal?: () => void;
+  onOpenDaikinModal?: () => void;
 }
 
 export const ProcessesTable: React.FC<ProcessesTableProps> = ({
@@ -23,6 +24,7 @@ export const ProcessesTable: React.FC<ProcessesTableProps> = ({
   onOpenCoilModelerModal,
   onOpenAirMixingModal,
   onOpenShrModal,
+  onOpenDaikinModal,
 }) => {
   const [editingAirflowProcId, setEditingAirflowProcId] = useState<string | null>(null);
   const [airflowInputVal, setAirflowInputVal] = useState<string>('');
@@ -100,6 +102,17 @@ export const ProcessesTable: React.FC<ProcessesTableProps> = ({
             >
               <Target className="w-3.5 h-3.5 text-purple-400" />
               <span>Dimensionador SHR</span>
+            </button>
+          )}
+
+          {onOpenDaikinModal && (
+            <button
+              onClick={onOpenDaikinModal}
+              className="px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-950/40 border border-amber-500/40 hover:border-amber-400 text-amber-300 hover:text-white transition-all flex items-center gap-1.5 shadow-sm"
+              title="Acciones psicrométricas modulares entre puntos para unidades de climatización (14 procesos)"
+            >
+              <Zap className="w-3.5 h-3.5 text-amber-400 fill-amber-400/40" />
+              <span>Procesos Psicrométricos (14)</span>
             </button>
           )}
         </div>

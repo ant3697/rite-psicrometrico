@@ -39,6 +39,22 @@ export interface StatePoint {
   fixedValues?: Partial<Record<PsychroParamKey, number>>;
 }
 
+export type DaikinActionType =
+  | 'mixed_air'            // Aire mezclado
+  | 'heating'              // Calefacción
+  | 'heating_capacity'     // Capacidad calefacción
+  | 'cooling_capacity'     // Capacidad refrigeración
+  | 'condensate'           // Condensado
+  | 'connect'              // Conectar
+  | 'discharge'            // Descarga
+  | 'dehumidification'     // Deshumidificación
+  | 'cool_to_saturation'   // Enfriar hasta la saturación
+  | 'bypass_factor'        // Factor bypass
+  | 'sensible_heat_ratio'  // Factor de calor sensible
+  | 'steam_humidification' // Humidificación de vapor
+  | 'water_humidification' // Humidificación por agua
+  | 'cooling';             // Refrigeración
+
 export type ProcessType =
   | 'sensible_heating'
   | 'sensible_cooling'
@@ -48,7 +64,8 @@ export type ProcessType =
   | 'mixing'
   | 'heat_recovery'
   | 'zone_load'
-  | 'custom';
+  | 'custom'
+  | DaikinActionType;
 
 export interface ProcessConnection {
   id: string;
@@ -62,6 +79,15 @@ export interface ProcessConnection {
   adp?: number;                  // Apparatus Dew Point (°C)
   efficiency?: number;           // Heat recovery efficiency (e.g. 0.75 for 75%)
   color?: string;
+  // Daikin Psychrometric Action Metadata:
+  daikinAction?: DaikinActionType;
+  daikinLabel?: string;
+  daikinDetails?: {
+    actionLabel: string;
+    description: string;
+    formula?: string;
+    specificMetrics?: Record<string, string | number>;
+  };
   // Specific process airflow & condition tracking (OTS Psychrochart feature):
   volumeFlow?: number;           // Airflow rate for this process (m³/h or CFM)
   massFlow?: number;             // Mass flow dry air (kg/s)
@@ -239,6 +265,7 @@ export interface ChartLayerVisibility {
   satTempScale?: boolean;         // Graduaciones de Temperatura de Saturación (°C)
   allReferenceRays?: boolean;     // Haz completo de líneas de referencia ASHRAE (FCS / SHR 0.00 a 1.00)
   oversaturatedZone?: boolean;    // Sombreado tramado de la zona supersaturada (W > Wsat) tipo psychrochart
+  focalPointRef?: boolean;        // Punto Foco Canónico ASHRAE / Carrier (24°C, 50% HR · Confort Benchmark)
 }
 
 export type AHUModuleType =

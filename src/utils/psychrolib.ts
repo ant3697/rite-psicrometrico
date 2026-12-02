@@ -349,7 +349,7 @@ export function solveStatePoint(
   const massFlow = (volumeFlow / 3600) * (1 / v);       // kg/s dry air
 
   return {
-    id: existingPoint?.id ?? `pt-${Date.now()}`,
+    id: existingPoint?.id ?? `pt-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
     name: existingPoint?.name ?? 'Punto',
     color: existingPoint?.color ?? '#06B6D4',
     tdb,

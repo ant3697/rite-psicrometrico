@@ -25,7 +25,9 @@ interface AirMixingModalProps {
   onApplyMixingProcess: (
     mixedPoint: StatePoint,
     procFromStream1: ProcessConnection,
-    procFromStream2: ProcessConnection
+    procFromStream2: ProcessConnection,
+    stream1Point?: StatePoint,
+    stream2Point?: StatePoint
   ) => void;
 }
 
@@ -37,8 +39,6 @@ export const AirMixingModal: React.FC<AirMixingModalProps> = ({
   units,
   onApplyMixingProcess,
 }) => {
-  if (!isOpen) return null;
-
   // Stream 1 (Typically Return Air / Retorno IDA)
   const [stream1PointId, setStream1PointId] = useState<string>(() => {
     const returnPt = points.find((p) => p.name.toLowerCase().includes('retorno') || p.name.includes('IDA'));
@@ -58,6 +58,8 @@ export const AirMixingModal: React.FC<AirMixingModalProps> = ({
   const [s2Flow, setS2Flow] = useState<number>(1500);
 
   const [mixedPointName, setMixedPointName] = useState<string>('Aire Mezcla Economizador (MA)');
+  // Flow input unit mode: m³/h | kg/s | kg/h
+  const [flowUnit, setFlowUnit] = useState<'m3h' | 'kgs' | 'kgh'>('m3h');
 
   // Resolve points
   const activePt1 = points.find((p) => p.id === stream1PointId);
@@ -94,6 +96,11 @@ export const AirMixingModal: React.FC<AirMixingModalProps> = ({
   // Airflow rates
   const flow1 = activePt1?.volumeFlow && activePt1.volumeFlow > 0 ? activePt1.volumeFlow : s1Flow;
   const flow2 = activePt2?.volumeFlow && activePt2.volumeFlow > 0 ? activePt2.volumeFlow : s2Flow;
+
+  const v1 = Math.max(0.1, solvedStream1.v || 0.83);
+  const v2 = Math.max(0.1, solvedStream2.v || 0.85);
+  const massFlow1 = flow1 / (3600 * v1);
+  const massFlow2 = flow2 / (3600 * v2);
 
   // Total airflow
   const totalFlow = flow1 + flow2;
@@ -135,13 +142,14 @@ export const AirMixingModal: React.FC<AirMixingModalProps> = ({
       }
     );
 
-    // Process from Stream 1 (Return Air) to Mixed Point
+    // Process from Stream 1 (Return Air) to Mixed Point - Master mixing process
     const proc1: ProcessConnection = {
       id: `proc-mix-1-${Date.now()}`,
       name: `Aporte ${solvedStream1.name.slice(0, 15)} → Mezcla`,
       type: 'mixing',
       fromPointId: solvedStream1.id,
       toPointId: mixedPtId,
+      secondaryFromPointId: solvedStream2.id,
       volumeFlow: flow1,
       massFlow: mixingResult.massFlow1,
       mixingRatio: mixingResult.massRatio1,
@@ -171,9 +179,11 @@ export const AirMixingModal: React.FC<AirMixingModalProps> = ({
       color: '#F59E0B',
     };
 
-    onApplyMixingProcess(mixedPoint, proc1, proc2);
+    onApplyMixingProcess(mixedPoint, proc1, proc2, solvedStream1, solvedStream2);
     onClose();
   };
+
+  if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fadeIn">
@@ -313,6 +323,53 @@ export const AirMixingModal: React.FC<AirMixingModalProps> = ({
             </div>
           </div>
 
+          {/* Airflow Unit Selector Bar */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3.5 bg-slate-900/80 rounded-xl border border-slate-800">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold text-amber-300 uppercase tracking-wider">Unidades de Caudal de Entrada:</span>
+              </div>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Permite introducir caudales volumétricos o másicos directos (ej. m₁ = 2 kg/s, m₂ = 1 kg/s) con conversión automática.
+              </p>
+            </div>
+            <div className="inline-flex rounded-lg bg-slate-950 p-1 border border-slate-700 shrink-0">
+              <button
+                type="button"
+                onClick={() => setFlowUnit('m3h')}
+                className={`px-3 py-1 text-xs font-semibold rounded-md transition-all ${
+                  flowUnit === 'm3h'
+                    ? 'bg-amber-400 text-black shadow'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                m³/h (Volumétrico)
+              </button>
+              <button
+                type="button"
+                onClick={() => setFlowUnit('kgs')}
+                className={`px-3 py-1 text-xs font-semibold rounded-md transition-all ${
+                  flowUnit === 'kgs'
+                    ? 'bg-cyan-400 text-black shadow'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                kg/s (Másico directo)
+              </button>
+              <button
+                type="button"
+                onClick={() => setFlowUnit('kgh')}
+                className={`px-3 py-1 text-xs font-semibold rounded-md transition-all ${
+                  flowUnit === 'kgh'
+                    ? 'bg-emerald-400 text-black shadow'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                kg/h (Másico horario)
+              </button>
+            </div>
+          </div>
+
           {/* Two Streams Configuration Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* Stream 1 (Retorno) */}
@@ -322,9 +379,18 @@ export const AirMixingModal: React.FC<AirMixingModalProps> = ({
                   <div className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
                   <span>Corriente 1: Aire de Retorno (IDA)</span>
                 </h4>
-                <span className="text-xs font-mono font-bold text-emerald-300">
-                  {flow1.toLocaleString()} {units === 'SI' ? 'm³/h' : 'CFM'}
-                </span>
+                <div className="text-right">
+                  <span className="text-xs font-mono font-bold text-emerald-300 block">
+                    {flowUnit === 'kgs'
+                      ? `${massFlow1.toFixed(2)} kg/s`
+                      : flowUnit === 'kgh'
+                      ? `${(massFlow1 * 3600).toFixed(0)} kg/h`
+                      : `${flow1.toLocaleString()} ${units === 'SI' ? 'm³/h' : 'CFM'}`}
+                  </span>
+                  <span className="text-[10px] text-slate-500 font-mono">
+                    {flowUnit === 'kgs' ? `${flow1.toLocaleString()} m³/h` : `(${massFlow1.toFixed(2)} kg/s)`}
+                  </span>
+                </div>
               </div>
 
               <div>
@@ -368,14 +434,46 @@ export const AirMixingModal: React.FC<AirMixingModalProps> = ({
               )}
 
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Caudal Corriente 1 (m³/h):</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs text-slate-300 font-medium">
+                    {flowUnit === 'kgs'
+                      ? 'Caudal Másico Corriente 1 - m₁ (kg/s):'
+                      : flowUnit === 'kgh'
+                      ? 'Caudal Másico Corriente 1 - m₁ (kg/h):'
+                      : 'Caudal Corriente 1 (m³/h):'}
+                  </label>
+                  <span className="text-[11px] font-mono text-emerald-400">
+                    {flowUnit === 'kgs' ? `≈ ${flow1.toLocaleString()} m³/h` : `≈ ${massFlow1.toFixed(2)} kg/s`}
+                  </span>
+                </div>
                 <input
                   type="number"
-                  value={flow1}
-                  onChange={(e) => setS1Flow(Math.max(0, parseFloat(e.target.value) || 0))}
-                  step="100"
-                  className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white"
+                  value={
+                    flowUnit === 'm3h'
+                      ? flow1
+                      : flowUnit === 'kgs'
+                      ? Number(massFlow1.toFixed(3))
+                      : Number((massFlow1 * 3600).toFixed(1))
+                  }
+                  onChange={(e) => {
+                    const val = parseFloat(e.target.value) || 0;
+                    if (flowUnit === 'kgs') {
+                      setS1Flow(Math.max(1, Math.round(val * 3600 * v1)));
+                    } else if (flowUnit === 'kgh') {
+                      setS1Flow(Math.max(1, Math.round(val * v1)));
+                    } else {
+                      setS1Flow(Math.max(0, val));
+                    }
+                  }}
+                  step={flowUnit === 'kgs' ? '0.1' : flowUnit === 'kgh' ? '50' : '100'}
+                  className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-emerald-400"
                 />
+                <div className="text-[10px] text-slate-400 mt-1 flex justify-between">
+                  <span>v₁ = {v1.toFixed(3)} m³/kg</span>
+                  <span className="font-mono text-slate-300">
+                    {massFlow1.toFixed(2)} kg/s = {(massFlow1 * 3600).toFixed(0)} kg/h
+                  </span>
+                </div>
               </div>
 
               <div className="grid grid-cols-3 gap-2 text-[11px] font-mono p-2.5 bg-slate-800/30 rounded-lg border border-slate-700/30">
@@ -401,9 +499,18 @@ export const AirMixingModal: React.FC<AirMixingModalProps> = ({
                   <div className="w-2.5 h-2.5 rounded-full bg-cyan-500" />
                   <span>Corriente 2: Aire Exterior (ODA)</span>
                 </h4>
-                <span className="text-xs font-mono font-bold text-cyan-300">
-                  {flow2.toLocaleString()} {units === 'SI' ? 'm³/h' : 'CFM'}
-                </span>
+                <div className="text-right">
+                  <span className="text-xs font-mono font-bold text-cyan-300 block">
+                    {flowUnit === 'kgs'
+                      ? `${massFlow2.toFixed(2)} kg/s`
+                      : flowUnit === 'kgh'
+                      ? `${(massFlow2 * 3600).toFixed(0)} kg/h`
+                      : `${flow2.toLocaleString()} ${units === 'SI' ? 'm³/h' : 'CFM'}`}
+                  </span>
+                  <span className="text-[10px] text-slate-500 font-mono">
+                    {flowUnit === 'kgs' ? `${flow2.toLocaleString()} m³/h` : `(${massFlow2.toFixed(2)} kg/s)`}
+                  </span>
+                </div>
               </div>
 
               <div>
@@ -447,14 +554,46 @@ export const AirMixingModal: React.FC<AirMixingModalProps> = ({
               )}
 
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Caudal Corriente 2 (m³/h):</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs text-slate-300 font-medium">
+                    {flowUnit === 'kgs'
+                      ? 'Caudal Másico Corriente 2 - m₂ (kg/s):'
+                      : flowUnit === 'kgh'
+                      ? 'Caudal Másico Corriente 2 - m₂ (kg/h):'
+                      : 'Caudal Corriente 2 (m³/h):'}
+                  </label>
+                  <span className="text-[11px] font-mono text-cyan-400">
+                    {flowUnit === 'kgs' ? `≈ ${flow2.toLocaleString()} m³/h` : `≈ ${massFlow2.toFixed(2)} kg/s`}
+                  </span>
+                </div>
                 <input
                   type="number"
-                  value={flow2}
-                  onChange={(e) => setS2Flow(Math.max(0, parseFloat(e.target.value) || 0))}
-                  step="100"
-                  className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white"
+                  value={
+                    flowUnit === 'm3h'
+                      ? flow2
+                      : flowUnit === 'kgs'
+                      ? Number(massFlow2.toFixed(3))
+                      : Number((massFlow2 * 3600).toFixed(1))
+                  }
+                  onChange={(e) => {
+                    const val = parseFloat(e.target.value) || 0;
+                    if (flowUnit === 'kgs') {
+                      setS2Flow(Math.max(1, Math.round(val * 3600 * v2)));
+                    } else if (flowUnit === 'kgh') {
+                      setS2Flow(Math.max(1, Math.round(val * v2)));
+                    } else {
+                      setS2Flow(Math.max(0, val));
+                    }
+                  }}
+                  step={flowUnit === 'kgs' ? '0.1' : flowUnit === 'kgh' ? '50' : '100'}
+                  className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-cyan-400"
                 />
+                <div className="text-[10px] text-slate-400 mt-1 flex justify-between">
+                  <span>v₂ = {v2.toFixed(3)} m³/kg</span>
+                  <span className="font-mono text-slate-300">
+                    {massFlow2.toFixed(2)} kg/s = {(massFlow2 * 3600).toFixed(0)} kg/h
+                  </span>
+                </div>
               </div>
 
               <div className="grid grid-cols-3 gap-2 text-[11px] font-mono p-2.5 bg-slate-800/30 rounded-lg border border-slate-700/30">

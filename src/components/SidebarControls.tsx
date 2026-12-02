@@ -134,6 +134,47 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
 
   // Input calculation mode for selected point
   const [inputMode, setInputMode] = useState<PsychroInputs['mode']>('tdb_rh');
+  // Flow input unit mode: m³/h (volumetric) | kg/s (direct mass flow) | kg/h (hourly mass flow)
+  const [flowInputMode, setFlowInputMode] = useState<'m3h' | 'kgs' | 'kgh'>('m3h');
+
+  const handleToggleFixParam = (param: PsychroParamKey) => {
+    if (!selectedPoint) return;
+    const currentFixed = selectedPoint.fixedParams || [];
+    const isAlreadyFixed = currentFixed.includes(param);
+    let nextFixed: PsychroParamKey[];
+    const nextValues = { ...(selectedPoint.fixedValues || {}) };
+
+    if (isAlreadyFixed) {
+      nextFixed = currentFixed.filter((k) => k !== param);
+      delete nextValues[param];
+    } else {
+      if (currentFixed.length >= 2) {
+        delete nextValues[currentFixed[0]];
+        nextFixed = [currentFixed[1], param];
+      } else {
+        nextFixed = [...currentFixed, param];
+      }
+      nextValues[param] = param === 'w' ? selectedPoint.w : (selectedPoint as any)[param];
+    }
+
+    const updated: StatePoint = {
+      ...selectedPoint,
+      fixedParams: nextFixed,
+      fixedValues: nextValues,
+      isLocked: nextFixed.length >= 2,
+    };
+    onUpdatePoint(updated);
+  };
+
+  const handleClearFixedParams = () => {
+    if (!selectedPoint) return;
+    onUpdatePoint({
+      ...selectedPoint,
+      fixedParams: [],
+      fixedValues: {},
+      isLocked: false,
+    });
+  };
 
   const handleToggleFixParam = (param: PsychroParamKey) => {
     if (!selectedPoint) return;
@@ -551,21 +592,82 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
                 )}
               </div>
 
-              {/* Air flow parameter */}
-              <div className="space-y-1.5">
-                <div className="flex justify-between text-xs">
-                  <span className="text-slate-400">Caudal Volumétrico de Aire</span>
-                  <span className="font-mono text-cyan-400 font-semibold">
-                    {selectedPoint.volumeFlow} m³/h
+              {/* Air flow parameter with multi-unit selector (m³/h, kg/s, kg/h) */}
+              <div className="space-y-1.5 p-2 rounded-lg bg-slate-900/60 border border-slate-800">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-slate-300 font-medium">
+                    {flowInputMode === 'kgs'
+                      ? 'Caudal Másico Directo'
+                      : flowInputMode === 'kgh'
+                      ? 'Caudal Másico Horario'
+                      : 'Caudal Volumétrico'}
                   </span>
+                  <div className="inline-flex rounded-md bg-slate-950 p-0.5 border border-slate-700 text-[10px]">
+                    <button
+                      type="button"
+                      onClick={() => setFlowInputMode('m3h')}
+                      className={`px-1.5 py-0.5 rounded font-mono transition-colors ${
+                        flowInputMode === 'm3h'
+                          ? 'bg-cyan-500 text-black font-bold'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                      title="Caudal volumétrico en m³/h"
+                    >
+                      m³/h
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFlowInputMode('kgs')}
+                      className={`px-1.5 py-0.5 rounded font-mono transition-colors ${
+                        flowInputMode === 'kgs'
+                          ? 'bg-amber-400 text-black font-bold'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                      title="Caudal másico en kg/s de aire seco (ej. m = 2 kg/s)"
+                    >
+                      kg/s
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFlowInputMode('kgh')}
+                      className={`px-1.5 py-0.5 rounded font-mono transition-colors ${
+                        flowInputMode === 'kgh'
+                          ? 'bg-emerald-400 text-black font-bold'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                      title="Caudal másico horario en kg/h de aire seco"
+                    >
+                      kg/h
+                    </button>
+                  </div>
                 </div>
+
                 <div className="flex items-center gap-2">
                   <input
                     type="number"
-                    value={selectedPoint.volumeFlow}
+                    value={
+                      flowInputMode === 'm3h'
+                        ? selectedPoint.volumeFlow
+                        : flowInputMode === 'kgs'
+                        ? Number(selectedPoint.massFlow.toFixed(3))
+                        : Number((selectedPoint.massFlow * 3600).toFixed(1))
+                    }
+                    step={flowInputMode === 'kgs' ? '0.1' : flowInputMode === 'm3h' ? '50' : '10'}
                     onChange={(e) => {
-                      const v = Math.max(10, parseFloat(e.target.value) || 1000);
-                      const mDot = (v / 3600) * (1 / selectedPoint.v);
+                      const val = parseFloat(e.target.value) || 0;
+                      let v: number;
+                      let mDot: number;
+                      const specVol = Math.max(0.1, selectedPoint.v);
+                      if (flowInputMode === 'kgs') {
+                        mDot = Math.max(0.001, val);
+                        v = Math.round(mDot * 3600 * specVol);
+                      } else if (flowInputMode === 'kgh') {
+                        mDot = Math.max(0.001, val / 3600);
+                        v = Math.round(mDot * 3600 * specVol);
+                      } else {
+                        v = Math.max(10, val);
+                        mDot = (v / 3600) * (1 / specVol);
+                      }
                       onUpdatePoint({
                         ...selectedPoint,
                         volumeFlow: v,
@@ -574,8 +676,18 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
                     }}
                     className="w-full bg-slate-950 px-2.5 py-1.5 text-xs font-mono text-white rounded-lg border border-slate-700 focus:outline-none focus:border-cyan-400"
                   />
-                  <span className="text-xs text-slate-500 font-mono">
-                    ({selectedPoint.massFlow.toFixed(2)} kg/s)
+                  <span className="text-xs font-mono shrink-0 text-slate-400">
+                    {flowInputMode === 'kgs'
+                      ? `(${selectedPoint.volumeFlow.toLocaleString()} m³/h)`
+                      : flowInputMode === 'kgh'
+                      ? `(${selectedPoint.massFlow.toFixed(2)} kg/s)`
+                      : `(${selectedPoint.massFlow.toFixed(2)} kg/s)`}
+                  </span>
+                </div>
+                <div className="text-[10px] text-slate-400 flex items-center justify-between">
+                  <span>v = {selectedPoint.v.toFixed(3)} m³/kg</span>
+                  <span className="text-cyan-400 font-mono font-semibold">
+                    {selectedPoint.massFlow.toFixed(2)} kg/s = {(selectedPoint.massFlow * 3600).toFixed(0)} kg/h
                   </span>
                 </div>
               </div>

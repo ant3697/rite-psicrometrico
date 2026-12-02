@@ -28,8 +28,6 @@ export const AtmosphereModal: React.FC<AtmosphereModalProps> = ({
   altitude,
   onChangeAtmosphere,
 }) => {
-  if (!isOpen) return null;
-
   const [presetCategory, setPresetCategory] = useState<'ots' | 'cities'>('ots');
 
   const handleAltitudeChange = (alt: number) => {
@@ -47,6 +45,8 @@ export const AtmosphereModal: React.FC<AtmosphereModalProps> = ({
   const handleSelectOtsElevation = (p: number, alt: number) => {
     onChangeAtmosphere(p, alt);
   };
+
+  if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-md select-none p-4 font-primary">

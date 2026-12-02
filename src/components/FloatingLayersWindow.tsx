@@ -396,6 +396,12 @@ export const FloatingLayersWindow: React.FC<FloatingLayersWindowProps> = ({
                         color: 'text-blue-300',
                       },
                       {
+                        key: 'focalPointRef',
+                        label: 'Punto Foco Canónico (24°C, 50% HR · Confort / Carrier)',
+                        badge: 'Referencia / ASHRAE',
+                        color: 'text-amber-400',
+                      },
+                      {
                         key: 'comfortSummer',
                         label: 'Envolvente ASHRAE 55 Verano',
                         badge: '0.5 clo',

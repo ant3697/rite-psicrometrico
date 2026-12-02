@@ -38,6 +38,7 @@ import {
   PRESET_CYCLES,
   createDefaultOperatingConditions,
 } from './utils/processEngine';
+import { DaikinActionResult } from './utils/daikinActionsEngine';
 import { TopBar } from './components/TopBar';
 import { PsychrometricChart } from './components/PsychrometricChart';
 import { SidebarControls } from './components/SidebarControls';
@@ -56,6 +57,7 @@ import { CoilModelerModal } from './components/CoilModelerModal';
 import { AirMixingModal } from './components/AirMixingModal';
 import { ShrCoilSizingModal } from './components/ShrCoilSizingModal';
 import { CommandPalette } from './components/CommandPalette';
+import { DaikinActionsModal } from './components/DaikinActionsModal';
 
 export default function App() {
   // Navigation & View: default view is 'teaching' (Aula Docente)
@@ -85,6 +87,7 @@ export default function App() {
     pointLabels: true,
     shrProtractor: false,
     grid: true,
+    focalPointRef: false,
   });
 
   // Modals state
@@ -110,6 +113,7 @@ export default function App() {
   const [isAirMixingModalOpen, setIsAirMixingModalOpen] = useState(false);
   const [isShrModalOpen, setIsShrModalOpen] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+  const [isDaikinModalOpen, setIsDaikinModalOpen] = useState(false);
 
   // Global keyboard shortcut for Command Palette (⌘K / Ctrl+K)
   useEffect(() => {
@@ -133,11 +137,26 @@ export default function App() {
     (
       mixedPoint: StatePoint,
       procFromStream1: ProcessConnection,
-      procFromStream2: ProcessConnection
+      procFromStream2: ProcessConnection,
+      stream1Point?: StatePoint,
+      stream2Point?: StatePoint
     ) => {
-      setPoints((prev) => [...prev, mixedPoint]);
+      setPoints((prev) => {
+        let updated = [...prev];
+        if (stream1Point && !updated.some((p) => p.id === stream1Point.id)) {
+          updated.push(stream1Point);
+        }
+        if (stream2Point && !updated.some((p) => p.id === stream2Point.id)) {
+          updated.push(stream2Point);
+        }
+        if (!updated.some((p) => p.id === mixedPoint.id)) {
+          updated.push(mixedPoint);
+        }
+        return updated;
+      });
       setProcesses((prev) => [...prev, procFromStream1, procFromStream2]);
       setSelectedPointId(mixedPoint.id);
+      setLayers((prev) => ({ ...prev, processes: true, pointLabels: true }));
     },
     []
   );
@@ -209,44 +228,48 @@ export default function App() {
 
   // Add new state point
   const handleAddPoint = () => {
-    const newIdx = points.length + 1;
-    const colors = ['#06B6D4', '#EC4899', '#10B981', '#F59E0B', '#8B5CF6', '#EF4444'];
-    const assignedColor = colors[(newIdx - 1) % colors.length];
+    setPoints((prev) => {
+      const newIdx = prev.length + 1;
+      const colors = ['#06B6D4', '#EC4899', '#10B981', '#F59E0B', '#8B5CF6', '#EF4444'];
+      const assignedColor = colors[(newIdx - 1) % colors.length];
 
-    const newPt = solveStatePoint(
-      { mode: 'tdb_rh', tdb: 22, rh: 50 },
-      atmosphere.pressure,
-      {
-        id: `pt-${Date.now()}`,
-        name: `Punto ${newIdx}`,
-        color: assignedColor,
-        volumeFlow: 2000,
-      }
-    );
-
-    setPoints((prev) => [...prev, newPt]);
-    setSelectedPointId(newPt.id);
+      const newPt = solveStatePoint(
+        { mode: 'tdb_rh', tdb: 22, rh: 50 },
+        atmosphere.pressure,
+        {
+          id: `pt-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+          name: `Punto ${newIdx}`,
+          color: assignedColor,
+          volumeFlow: 2000,
+        }
+      );
+      if (prev.some((p) => p.id === newPt.id)) return prev;
+      setSelectedPointId(newPt.id);
+      return [...prev, newPt];
+    });
   };
 
   // Add state point at exact chart coordinates (double-click on canvas)
   const handleAddPointAtCoordinates = (tdb: number, w: number) => {
-    const newIdx = points.length + 1;
-    const colors = ['#06B6D4', '#EC4899', '#10B981', '#F59E0B', '#8B5CF6'];
-    const assignedColor = colors[(newIdx - 1) % colors.length];
+    setPoints((prev) => {
+      const newIdx = prev.length + 1;
+      const colors = ['#06B6D4', '#EC4899', '#10B981', '#F59E0B', '#8B5CF6'];
+      const assignedColor = colors[(newIdx - 1) % colors.length];
 
-    const newPt = solveStatePoint(
-      { mode: 'tdb_w', tdb, w },
-      atmosphere.pressure,
-      {
-        id: `pt-${Date.now()}`,
-        name: `Punto ${newIdx}`,
-        color: assignedColor,
-        volumeFlow: 2000,
-      }
-    );
-
-    setPoints((prev) => [...prev, newPt]);
-    setSelectedPointId(newPt.id);
+      const newPt = solveStatePoint(
+        { mode: 'tdb_w', tdb, w },
+        atmosphere.pressure,
+        {
+          id: `pt-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+          name: `Punto ${newIdx}`,
+          color: assignedColor,
+          volumeFlow: 2000,
+        }
+      );
+      if (prev.some((p) => p.id === newPt.id)) return prev;
+      setSelectedPointId(newPt.id);
+      return [...prev, newPt];
+    });
   };
 
   // Update state point
@@ -315,7 +338,7 @@ export default function App() {
 
     const metrics = calculateProcessMetrics(ptFrom, ptTo, ptFrom.massFlow);
 
-    const typeNames: Record<ProcessType, string> = {
+    const typeNames: Partial<Record<ProcessType, string>> = {
       sensible_heating: 'Calentamiento Sensible',
       sensible_cooling: 'Enfriamiento Sensible',
       cooling_dehumid: 'Enfriamiento & Deshumectación',
@@ -327,7 +350,7 @@ export default function App() {
       custom: 'Transformación Personalizada',
     };
 
-    const typeColors: Record<ProcessType, string> = {
+    const typeColors: Partial<Record<ProcessType, string>> = {
       sensible_heating: '#F97316',
       sensible_cooling: '#38BDF8',
       cooling_dehumid: '#0284C7',
@@ -355,6 +378,40 @@ export default function App() {
   // Delete process
   const handleDeleteProcess = (id: string) => {
     setProcesses((prev) => prev.filter((p) => p.id !== id));
+  };
+
+  // Apply Daikin Psychrometric Action between points
+  const handleApplyDaikinAction = (result: DaikinActionResult) => {
+    // Ensure all points involved in the action exist in points state
+    setPoints((prev) => {
+      let updated = [...prev];
+      if (!updated.some((p) => p.id === result.fromPoint.id)) {
+        updated.push(result.fromPoint);
+      }
+      const secPoint = result.secondaryFromPoint;
+      if (secPoint && !updated.some((p) => p.id === secPoint.id)) {
+        updated.push(secPoint);
+      }
+      if (!updated.some((p) => p.id === result.toPoint.id)) {
+        updated.push(result.toPoint);
+      }
+      return updated;
+    });
+
+    // Add process connection
+    setProcesses((prev) => [
+      ...prev.filter((p) => p.id !== result.processConnection.id),
+      result.processConnection,
+    ]);
+
+    setSelectedPointId(result.toPoint.id);
+
+    // Ensure layers are active so line and point labels are immediately visible
+    setLayers((prev) => ({
+      ...prev,
+      processes: true,
+      pointLabels: true,
+    }));
   };
 
   // Direct Process Airflow update (OTS Psychrochart Feature B)
@@ -576,6 +633,7 @@ export default function App() {
         onOpenAirMixingModal={() => setIsAirMixingModalOpen(true)}
         onOpenShrModal={() => setIsShrModalOpen(true)}
         onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+        onOpenDaikinModal={() => setIsDaikinModalOpen(true)}
       />
 
       {/* Main Workspace: Left Sidebar + Center Chart/Tables */}
@@ -697,6 +755,7 @@ export default function App() {
               selectedPointId={selectedPointId}
               onSelectPoint={setSelectedPointId}
               onUpdatePointCoordinates={handleUpdatePointCoordinates}
+              onUpdatePoint={handleUpdatePoint}
               onAddPointAtCoordinates={handleAddPointAtCoordinates}
               pressure={atmosphere.pressure}
               chartType={chartType}
@@ -723,8 +782,8 @@ export default function App() {
                 setSelectedPointId(id);
               }}
               isSplitView={false}
-              onUpdatePoint={handleUpdatePoint}
               overlayConditions={overlayConditions}
+              onApplyDaikinAction={handleApplyDaikinAction}
             />
           )}
 
@@ -753,6 +812,7 @@ export default function App() {
               onOpenCoilModelerModal={() => setIsCoilModelerModalOpen(true)}
               onOpenAirMixingModal={() => setIsAirMixingModalOpen(true)}
               onOpenShrModal={() => setIsShrModalOpen(true)}
+              onOpenDaikinModal={() => setIsDaikinModalOpen(true)}
             />
           )}
 
@@ -1039,6 +1099,17 @@ export default function App() {
         onApplyShrCycle={handleApplyShrCycle}
       />
 
+      <DaikinActionsModal
+        isOpen={isDaikinModalOpen}
+        onClose={() => setIsDaikinModalOpen(false)}
+        points={points}
+        pressure={atmosphere.pressure}
+        units={units}
+        initialFromPointId={selectedPointId}
+        onApplyAction={handleApplyDaikinAction}
+        onAddPointAtCoordinates={handleAddPointAtCoordinates}
+      />
+
       <CommandPalette
         isOpen={isCommandPaletteOpen}
         onClose={() => setIsCommandPaletteOpen(false)}
@@ -1055,6 +1126,7 @@ export default function App() {
         onOpenAiAssistant={() => setIsAiModalOpen(true)}
         onOpenAtmosphereModal={() => setIsAtmosphereModalOpen(true)}
         onOpenExportModal={() => setIsExportModalOpen(true)}
+        onOpenDaikinModal={() => setIsDaikinModalOpen(true)}
         points={points}
         onSelectPoint={setSelectedPointId}
         units={units}

@@ -22,6 +22,7 @@ import {
   Compass,
   Gauge,
   Sliders,
+  Zap,
 } from 'lucide-react';
 
 interface TopBarProps {
@@ -46,6 +47,7 @@ interface TopBarProps {
   onOpenAirMixingModal?: () => void;
   onOpenShrModal?: () => void;
   onOpenCommandPalette?: () => void;
+  onOpenDaikinModal?: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -70,6 +72,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenAirMixingModal,
   onOpenShrModal,
   onOpenCommandPalette,
+  onOpenDaikinModal,
 }) => {
   const [isToolsMenuOpen, setIsToolsMenuOpen] = useState(false);
   const [isChartTypeDropdownOpen, setIsChartTypeDropdownOpen] = useState(false);
@@ -379,6 +382,29 @@ export const TopBar: React.FC<TopBarProps> = ({
                       </div>
                       <div className="text-[11px] text-slate-400 leading-tight mt-0.5">
                         Factor de calor sensible, caudal requerido e impulsión.
+                      </div>
+                    </div>
+                  </button>
+                )}
+
+                {onOpenDaikinModal && (
+                  <button
+                    onClick={() => {
+                      setIsToolsMenuOpen(false);
+                      onOpenDaikinModal();
+                    }}
+                    className="w-full flex items-start gap-2.5 p-2 rounded-xl hover:bg-amber-500/10 text-left transition-colors cursor-pointer group border border-amber-500/20 bg-amber-500/5 mt-1"
+                  >
+                    <div className="p-1.5 rounded-lg bg-amber-500/20 border border-amber-500/30 text-amber-400 group-hover:scale-105 transition-transform shrink-0 mt-0.5">
+                      <Zap className="w-4 h-4 fill-amber-400/40" />
+                    </div>
+                    <div>
+                      <div className="text-xs font-bold text-white group-hover:text-amber-300 flex items-center gap-1.5">
+                        Acciones Psicrométricas
+                        <span className="text-[9px] font-mono px-1.5 py-0.2 bg-amber-400 text-black font-extrabold rounded">14 Módulos</span>
+                      </div>
+                      <div className="text-[11px] text-slate-400 leading-tight mt-0.5">
+                        Calefacción, Mezcla, SHR, Bypass, Condensados, Humidificación...
                       </div>
                     </div>
                   </button>
