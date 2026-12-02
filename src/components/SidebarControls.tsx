@@ -176,45 +176,6 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
     });
   };
 
-  const handleToggleFixParam = (param: PsychroParamKey) => {
-    if (!selectedPoint) return;
-    const currentFixed = selectedPoint.fixedParams || [];
-    const isAlreadyFixed = currentFixed.includes(param);
-    let nextFixed: PsychroParamKey[];
-    const nextValues = { ...(selectedPoint.fixedValues || {}) };
-
-    if (isAlreadyFixed) {
-      nextFixed = currentFixed.filter((k) => k !== param);
-      delete nextValues[param];
-    } else {
-      if (currentFixed.length >= 2) {
-        delete nextValues[currentFixed[0]];
-        nextFixed = [currentFixed[1], param];
-      } else {
-        nextFixed = [...currentFixed, param];
-      }
-      nextValues[param] = param === 'w' ? selectedPoint.w : (selectedPoint as any)[param];
-    }
-
-    const updated: StatePoint = {
-      ...selectedPoint,
-      fixedParams: nextFixed,
-      fixedValues: nextValues,
-      isLocked: nextFixed.length >= 2,
-    };
-    onUpdatePoint(updated);
-  };
-
-  const handleClearFixedParams = () => {
-    if (!selectedPoint) return;
-    onUpdatePoint({
-      ...selectedPoint,
-      fixedParams: [],
-      fixedValues: {},
-      isLocked: false,
-    });
-  };
-
   const handleUpdateParameter = (key: 'tdb' | 'rh' | 'twb' | 'tdp' | 'w' | 'h', val: number) => {
     if (!selectedPoint) return;
 
